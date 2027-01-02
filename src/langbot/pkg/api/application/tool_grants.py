@@ -10,16 +10,21 @@ from .contracts import ApplicationAPIError, ApplicationAPIException, Operation
 from .operation_docs import DOMAINS, get_operation_doc
 
 
-def _is_processor(context: Any) -> bool:
-    principal = getattr(context, 'principal', None)
-    return getattr(principal, 'principal_type', None) == PrincipalType.PROCESSOR
+_PROCESSOR_GRANTORS = frozenset({PrincipalType.ACCOUNT, PrincipalType.SUPPORT_ADMIN})
 
 
-def validate_operation_preferences(ap, editor_context, old_ids, new_ids) -> list[str]:
+def validate_operation_preferences(
+    ap, editor_context, old_ids, new_ids, *, runner_id: str | None = None, previous_runner_id: str | None = None
+) -> list[str]:
+    """Plugin preferences narrow an installation grant. Direct Runtimes require processor grants."""
     from .plugin_permissions import expand_declaration
 
     if not isinstance(new_ids, list) or any(not isinstance(item, str) or '*' in item for item in new_ids):
         raise ApplicationAPIException(ApplicationAPIError('invalid_input', 'Expected concrete operation IDs', 400))
+    if runner_id and runner_id.startswith('runtime:'):
+        # A different Runner has no previous grants, even if the client kept the same selection.
+        previous = old_ids if runner_id == previous_runner_id else []
+        return validate_grant_change(ap, editor_context, previous, new_ids)
     return expand_declaration(ap, {'workspace_operations': new_ids})['workspace_operations']
 
 
@@ -153,10 +158,7 @@ def validate_grant_change(
             )
         )
 
-    granting_principals = {
-        PrincipalType.ACCOUNT,
-        PrincipalType.SUPPORT_ADMIN,
-    }
+    granting_principals = set(_PROCESSOR_GRANTORS)
     if principal_type == PrincipalType.PLUGIN:
         granting_principals.add(PrincipalType.API_KEY)
     if getattr(getattr(editor_context, 'principal', None), 'principal_type', None) not in granting_principals:
@@ -202,6 +204,7 @@ def get_workspace_operations_catalog(ap: Any, context: Any) -> dict[str, Any]:
     operations_map: dict[str, Operation] = getattr(app_api, '_operations', {})
     ops: list[dict[str, Any]] = []
     seen_domains: set[str] = set()
+    can_grant = getattr(getattr(context, 'principal', None), 'principal_type', None) in _PROCESSOR_GRANTORS
 
     for _op_id, spec in sorted(operations_map.items()):
         doc = get_operation_doc(spec.operation_id, side_effect=spec.side_effect)
@@ -212,7 +215,7 @@ def get_workspace_operations_catalog(ap: Any, context: Any) -> dict[str, Any]:
         has_perm = (
             has_permission(context, spec.permission) if context is not None and hasattr(context, 'workspace') else False
         )
-        grantable = bool(can_run and has_perm and not _is_processor(context))
+        grantable = bool(can_run and has_perm and can_grant)
 
         perm = spec.permission
         perm_str = perm.value if hasattr(perm, 'value') else str(perm)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-from contextlib import suppress
+from contextlib import aclosing, suppress
 from typing import Any, AsyncGenerator
 
 from langbot_plugin.api.definition.components.base import BaseComponent
@@ -117,8 +117,8 @@ class Runner(BaseComponent):
         ctx._api = _TracedRunAPI(self.get_run_api(ctx), ctx.run_id, results)
         ctx._results = results
 
-        async def execute():
-            terminal = False
+        async def events():
+            terminal = None
             if ctx.session_control is not None:
                 request = ctx.session_control
                 reply = SessionReply.model_validate(
@@ -128,7 +128,7 @@ class Runner(BaseComponent):
                     raise ValueError("Session discovery is read-only")
                 result = RunnerResult.run_completed(ctx.run_id)
                 result.data["session_control"] = reply.model_dump(mode="json")
-                await results.put(result)
+                yield result
                 return
             execution = self.run(ctx)
             if hasattr(execution, "__aiter__"):
@@ -140,14 +140,14 @@ class Runner(BaseComponent):
                             raise ValueError(
                                 "Runner result belongs to a different invocation"
                             )
-                        await results.put(result)
                         if result.type in {
                             "run.completed",
                             "run.failed",
                             "run.cancelled",
                         }:
-                            terminal = True
+                            terminal = result
                             break
+                        yield result
                 finally:
                     close = getattr(execution, "aclose", None)
                     if close is not None:
@@ -158,8 +158,8 @@ class Runner(BaseComponent):
                     raise TypeError("Coroutine Runner.run must return None")
             else:
                 raise TypeError("Runner.run must be async")
-            if not terminal:
-                await results.put(RunnerResult.run_completed(ctx.run_id))
+            # A generator may fail during cleanup. Finish cleanup before delivery.
+            yield terminal or RunnerResult.run_completed(ctx.run_id)
 
         async def execute_bound():
             scoped_config = current_config(self._plugin_runtime_handler)
@@ -171,7 +171,24 @@ class Runner(BaseComponent):
                 ),
                 binding=current_binding(self._plugin_runtime_handler),
             ):
-                await execute()
+                async with aclosing(events()) as stream:
+                    async for result in stream:
+                        # A chat Runner can select its first file after streaming
+                        # the answer. Preserve those deltas for the final message.
+                        if ctx._files is None and not (
+                            result.type == "message.delta"
+                            and ctx.delivery.automatic_reply
+                            and ctx.context.available_apis.run_outputs
+                            and ctx.context.available_apis.output_reply is True
+                        ):
+                            await results.put(result)
+                            continue
+                        async with aclosing(
+                            ctx.files._finish(result, stream)
+                        ) as outgoing:
+                            async for frame in outgoing:
+                                await results.put(frame)
+                        return
 
         task = asyncio.create_task(execute_bound())
         next_result = None
@@ -198,5 +215,8 @@ class Runner(BaseComponent):
                     pending.cancel()
                     with suppress(asyncio.CancelledError, Exception):
                         await pending
+            if ctx._files is not None:
+                ctx._files._close()
+                ctx._files = None
             ctx._api = None
             ctx._results = None

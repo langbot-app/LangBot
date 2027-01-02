@@ -50,7 +50,6 @@ def extend_mixload_profile(profile, *, box_backend, enable_memory=False):
     model = deepcopy(resources['chat_model'])
     model['id'] = 'media_model'
     model['body']['name'] = CASE_MODELS['media_chat']
-    model['body']['abilities'] = ['func_call', 'vision']
 
     pipeline = deepcopy(resources['chat_pipeline'])
     pipeline['id'] = 'media_pipeline'
@@ -84,7 +83,7 @@ def extend_mixload_profile(profile, *, box_backend, enable_memory=False):
     if enable_memory:
         memory = deepcopy(model)
         memory['id'] = 'memory_model'
-        memory['body'].update(name=CASE_MODELS['memory_chat'], abilities=['func_call'])
+        memory['body'].update(name=CASE_MODELS['memory_chat'])
         memory_kb = {
             'id': 'memory_kb',
             'kind': 'knowledge-base',

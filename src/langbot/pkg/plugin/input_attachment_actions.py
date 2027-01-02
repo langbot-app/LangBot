@@ -11,7 +11,7 @@ from langbot_plugin.runtime.io.handler import ActionResponse
 
 from ..agent.runner.input_spool import MAX_CHUNK_BYTES, SpoolError
 from ..agent.runner.run_inputs import InputReadError
-from ..box.binding import run_context
+from ..agent.runner.run_context import run_context
 from .agent_run_support import _resolve_action_query, _validate_agent_run_session
 
 
@@ -48,7 +48,7 @@ def register(h):
             return error
         if batch and not session['authorization']['available_apis'].get('input_attachment_batches'):
             return ActionResponse.error('Input attachment batches not authorized')
-        query = _resolve_action_query(data, session, h.ap, action_context)
+        query = _resolve_action_query({}, session, h.ap, action_context)
         if query is None:
             return ActionResponse.error('The current execution context has expired')
         state = run_context(query)

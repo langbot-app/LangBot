@@ -1,3 +1,5 @@
+import { CodingPluginNotice, distinguishMachines } from '../runner-options';
+import { isRuntimeRunnerId } from '@/app/home/pipelines/pipeline-config-safety';
 import { spaceLink } from '@/lib/space-link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -6,6 +8,7 @@ import {
   SquareTerminal,
   ExternalLink,
   Loader2,
+  Monitor,
   Store,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -423,7 +426,15 @@ export default function RunnerSelect({
         : options,
     [installedPluginLabels, options, usage],
   );
-  const selectedOption = displayOptions.find((option) => option.name === value);
+  const runtimeChoices = distinguishMachines(
+    displayOptions.filter((option) => isRuntimeRunnerId(option.name)),
+  );
+  const selectedOption = (
+    isRuntimeRunnerId(value) ? runtimeChoices : displayOptions
+  ).find((option) => option.name === value);
+  const installedOptions = displayOptions.filter(
+    (option) => !isRuntimeRunnerId(option.name),
+  );
   const UsageIcon = usageIcon(usage);
   const copy =
     usage === 'command'
@@ -578,6 +589,26 @@ export default function RunnerSelect({
           )}
         </SelectTrigger>
         <SelectContent className="z-[70] max-h-72 w-[var(--radix-select-trigger-width)] max-w-[calc(100vw-2rem)]">
+          {runtimeChoices.length > 0 && (
+            <>
+              <SelectGroup>
+                <SelectLabel className="flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium">
+                  <Monitor className="size-3.5" />
+                  {t('runtimeMachines.tab')}
+                </SelectLabel>
+                {runtimeChoices.map((option) => (
+                  <SelectItem
+                    key={option.name}
+                    value={option.name}
+                    className="py-1.5 [&>span:last-child]:min-w-0 [&>span:last-child]:flex-1"
+                  >
+                    <InstalledRunnerContent option={option} usage={usage} />
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+              <SelectSeparator />
+            </>
+          )}
           <SelectGroup>
             <SelectLabel className="px-2 py-1 text-[11px] font-medium">
               <span className="inline-flex items-center gap-1.5">
@@ -585,8 +616,8 @@ export default function RunnerSelect({
                 {t(copy.installed)}
               </span>
             </SelectLabel>
-            {displayOptions.length > 0 ? (
-              displayOptions.map((option) => {
+            {installedOptions.length > 0 ? (
+              installedOptions.map((option) => {
                 const description =
                   (typeof option.description === 'string'
                     ? option.description
@@ -691,6 +722,12 @@ export default function RunnerSelect({
           )}
         </SelectContent>
       </Select>
+      {usage === 'agent' && <CodingPluginNotice id={value} />}
+      {isRuntimeRunnerId(value) && !selectedOption && (
+        <p role="alert" className="text-xs text-amber-700 dark:text-amber-400">
+          {t('agents.selectedRunnerUnavailable')}
+        </p>
+      )}
       {!diagnosing && runnerProblem && (
         <div
           role="alert"

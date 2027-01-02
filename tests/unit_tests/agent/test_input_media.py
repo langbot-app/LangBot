@@ -12,7 +12,7 @@ from langbot_plugin.api.entities.builtin.runner.input import AgentInput, InputAt
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
 
 from langbot.pkg.agent.runner import input_media
-from langbot.pkg.box.binding import run_context
+from langbot.pkg.agent.runner.run_context import run_context
 
 IMAGE_URL = 'https://wework.qpic.cn/image.jpg'
 IMAGE_BASE64 = 'data:image/jpeg;base64,/9j/AAAA'
@@ -320,3 +320,88 @@ def test_artifact_markers_preserve_order_and_metadata_without_inline_content():
     ]
     assert [(a.ref, a.type, a.size) for a in agent_input.attachments] == [('img', 'image', 7), ('doc', 'file', 11)]
     assert all(a.source == 'artifact' and not (a.url or a.path or a.content) for a in agent_input.attachments)
+
+
+@pytest.mark.parametrize('include_quotes', [False, True])
+def test_query_fallback_uses_the_admitted_quote_policy(include_quotes):
+    from langbot.pkg.agent.runner.query_entry_adapter import QueryEntryAdapter
+
+    query = SimpleNamespace(
+        pipeline_config={'trigger': {'misc': {'combine-quote-message': include_quotes}}},
+        message_chain=_chain(
+            platform_message.Quote(
+                origin=_chain(
+                    platform_message.Plain(text='quoted text'),
+                    platform_message.File(name='old.pdf', base64=REPORT_BASE64),
+                )
+            ),
+            platform_message.File(name='current.pdf', base64=REPORT_BASE64),
+        ),
+    )
+    result = QueryEntryAdapter._build_input(query)
+    assert ('quoted text' in result.to_text()) == include_quotes
+    names = ['old.pdf', 'current.pdf'] if include_quotes else ['current.pdf']
+    assert [item.name for item in result.attachments] == names
+    assert [item.name for item in input_media.media_by_ref(query).values()] == names
+
+
+@pytest.mark.parametrize('lookup_first', [False, True])
+def test_query_input_survives_steering_and_file_lookup_until_replaced(lookup_first):
+    from langbot.pkg.agent.runner.query_entry_adapter import QueryEntryAdapter
+
+    query = SimpleNamespace(
+        user_message=None,
+        message_chain=_chain(platform_message.Plain(text='continue'), platform_message.File(name='report.pdf')),
+    )
+    if lookup_first:
+        assert list(input_media.media_by_ref(query)) == ['att-1']
+    first = QueryEntryAdapter._build_input(query)
+    assert first.to_text().startswith('continue')
+    assert [(a.ref, a.name) for a in first.attachments] == [('att-1', 'report.pdf')]
+    query.message_chain = _chain(platform_message.Plain(text='unadmitted'), platform_message.File(name='other.pdf'))
+    assert QueryEntryAdapter._build_input(query) == first
+    query.user_message = SimpleNamespace(content='rewritten')
+    assert QueryEntryAdapter._build_input(query).to_text() == 'rewritten'
+    query.user_message = SimpleNamespace(content=[])
+    assert not QueryEntryAdapter._build_input(query).to_text()
+    query.user_message = None
+    assert not QueryEntryAdapter._build_input(query).to_text()
+    input_media.remember_media(query, [])
+    filtered = QueryEntryAdapter._build_input(query)
+    assert not filtered.to_text() and not filtered.contents and not filtered.attachments
+
+
+def test_empty_prompt_does_not_reopen_an_already_filtered_query():
+    from langbot.pkg.agent.runner.query_entry_adapter import QueryEntryAdapter
+
+    query = SimpleNamespace(message_chain=_chain(platform_message.File(name='removed.pdf', base64=REPORT_BASE64)))
+    input_media.remember_media(query, [])
+    result = QueryEntryAdapter._build_input(query)
+    assert not result.attachments and not result.contents
+    assert not input_media.media_by_ref(query)
+
+
+@pytest.mark.asyncio
+async def test_attachment_action_uses_only_the_query_bound_by_the_host(monkeypatch):
+    from langbot.pkg.plugin import input_attachment_actions
+    from langbot.pkg.api.context import ExecutionContext
+
+    handler = _Handler()
+    ctx = ExecutionContext(instance_uuid='i', workspace_uuid='w', placement_generation=1)
+    handler._require_plugin_action_context = AsyncMock(return_value=(ctx, None))
+    query = SimpleNamespace(message_chain=_chain(platform_message.File(name='approved.pdf', base64=REPORT_BASE64)))
+    handler.ap.query_pool = SimpleNamespace(cached_queries={('w', 'host-selected'): query})
+    session = {'run_id': 'live', 'query_id': None}
+    monkeypatch.setattr(
+        input_attachment_actions, '_validate_agent_run_session', AsyncMock(return_value=(session, None))
+    )
+    input_attachment_actions.register(handler)
+    read = handler.actions[PluginToRuntimeAction.READ_INPUT_ATTACHMENT]
+    request = {'run_id': 'live', 'query_id': 'host-selected', 'ref': 'att-1'}
+    refused = await read(request)
+    assert refused.code != 0 and 'expired' in refused.message
+    assert not hasattr(query, '_agent_run_session')
+    session['query_id'] = 'host-selected'
+    accepted = await read(dict(request, query_id='ignored'))
+    assert accepted.code == 0 and accepted.data['content'] == REPORT_BASE64
+    run_context(query).inputs.close()

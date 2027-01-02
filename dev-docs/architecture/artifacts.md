@@ -35,7 +35,34 @@ The existing file upload and Runner `file_id` APIs retain their contracts. No ex
 
 `artifact.read_content` accepts `mode`, `offset`, `max_chars`, `page_start` and `page_end` and returns structured content elements. MCP `read_artifact_content` maps them to native text/image/embedded-PDF blocks without placing encoded bytes into a text result. Both use the same authorized reader as execution attachment reads.
 
+## Runner file exchange
+
+`RunInputs` and `RunOutputs` belong to a single invocation. A transfer adapter supplies
+a current-source check when its lifetime is shorter than the invocation. Only the Box
+adapter interprets session generations, paths and sandbox quota diagnostics. A file
+read requires `run_outputs` or `output_read`, which the Host can issue separately for
+inspection. Read permission alone grants no upload, reply or publication.
+
+For a new Runner, use `ctx.files.inputs()` to read authorized files and
+`await ctx.files.add(name, content, mime_type=...)` to select a final result.
+The SDK handles successful termination, including coroutine completion, through the
+same delivery helper as service adapters. Failed or cancelled runs discard buffered
+file completions. Explicit APIs remain available for Runners that own delivery timing.
+Do not select a file for both paths. No directory is scanned.
+
+Core validates a direct reply against the original target and checks the active
+run lease at adapter handoff. Policy suppression or replacement of selected media
+returns a denial without consuming handles. A confirmed call records submission
+on the original registry even if the Query has advanced. An exception after handoff
+marks the selection unconfirmed and blocks a repeat send of those handles in this
+invocation. This registry does not survive process loss. Chat queues files for its
+message path and private publication checks the producer policy at commit.
+
 ## Agent attachment reads
+
+For both primary bot routes and pipeline Queries, the Host pins the admitted media list after applying the message policy. An empty selection is authoritative. A text edit preserves those file references. File or image content supplied by a hook must also enter file admission. Regular steering cannot append that content to an old run. A waiting interaction still has its own delivery path. Event-only consumers create an independent input registry.
+
+The Runner's `RunContext` owns the files and closes access before teardown. Neither file access nor planning a destination requires a `BoxContext`. A sandbox can import the same snapshot and register selected outputs while its binding is current. See [Box lifecycle](box-lifecycle.md). Plugin reads use `input_attachment_actions`. Registration, output reads and publication use `output_file_actions`. Box binding and the transfer of selected inputs or outputs use `box_actions`. The execution machine and SDK see the same grants. The Host checks live publication and delivery permissions separately.
 
 Inbound platform inputs render text markers and attachment metadata only, independently of model vision support. `RunInputs.prepare` registers the original components. The media conversion in `input_media.prepare_input_files` also registers attachments found only in event contents before replacing those contents with markers. Runner descriptors contain no inline bytes, Host paths or source URLs. No eager download is introduced. The existing raw `read_input_attachment` API and new structured `read_input_attachment_content` operation share the frozen `input_attachments` run grant, plugin installation identity and live run checks.
 
@@ -83,7 +110,7 @@ For runs with multiple exclusively Host-bound inputs, the Host offers `input_att
 
 Before the run starts, admitted consumers share a pending snapshot keyed by the private upload object. Each event rechecks sender and Workspace access. The cache holds bytes only, with the same process budget as run reads. Owner expiry still denies a warm dispatch. Dropping the marker or reaching the 120-second memory deadline releases the pending bytes independently of persistent retention. After successful binding the Host transfers eligible bytes to the run budget and cancels pending cleanup. Reads in that run use its live binding even if a delivery callback populated the cache. An unchanged plugin round trip restores the private link by position and exact payload. An edited component follows ordinary platform rules. Raw Runner responses still use the existing Base64 protocol.
 
-Structured reads use `auto`, `text`, `native` or `pages`, zero-based text `offset`, `max_chars` (8192 default, 16384 maximum), and one-based PDF `page_start`/`page_end` (at most ten pages). Results identify truncation and continuation offsets/pages. Auto mode returns structured images and UTF-8 text, and extracts PDF text. PDF text explicitly excludes images, layout and OCR. Native mode returns structured image/PDF content for a supporting provider; unsupported models fail visibly. Pages mode currently fails explicitly rather than implying that page rendering occurred. Raw bytes and structured content are returned only after source authorization; metadata and retained history do not contain base64 payloads.
+Structured reads use `auto`, `text`, `native` or `pages`, zero-based text `offset`, `max_chars` (8192 default, 16384 maximum), and one-based PDF `page_start`/`page_end` (at most ten pages). Results identify truncation and continuation offsets/pages. Auto mode returns structured images and UTF-8 text, and extracts PDF text. PDF text explicitly excludes images, layout and OCR. Native mode returns structured image or PDF content. The requester checks native PDF support when building the model request. Pages mode currently fails explicitly rather than implying that page rendering occurred. Raw bytes and structured content are returned only after source authorization; metadata and retained history do not contain base64 payloads.
 
 ### Adding a file consumer
 
@@ -133,7 +160,11 @@ Errors: missing, deleted and unauthorized asset IDs return 404 without disclosin
 
 ## Acceptance
 
-Native PDF uses LiteLLM capability metadata or the administrator's explicit `pdf_input` model ability for a provider-confirmed alias. Unknown capability without that declaration fails explicitly. Content reads charge source materialization once per attachment, and separately cap cumulative returned content at the run read budget; the legacy raw-byte API continues to charge each full read.
+The LiteLLM requester requires positive metadata for native PDF input in both token counting and generation. A negative or unknown result raises `unsupported_pdf_input` locally. For remote refusals the requester maps HTTP 400, 415 or 422 with the explicit upstream code `unsupported_pdf_input` to the same error. A generic bad request does not trigger PDF recovery.
+
+Before any output (including reasoning), LocalAgent can retry once per run on the same model with bounded, nonempty text. The sole native PDF in the request must map to a live authorized attachment read and its tool call in that run. A restored summary alone never authorizes another read. Direct model calls from plugins and pipelines have no automatic text retry.
+
+Content reads charge source materialization once per attachment, and separately cap cumulative returned content at the run read budget; the legacy raw-byte API continues to charge each full read.
 
 Exercise authenticated HTTP and MCP against real persistence: byte-for-byte upload/download and digest, principal and Workspace isolation, limited permissions, expiry, retain/release/delete, malformed and excessive inputs, cancellation, GC concurrency and cleanup failure. PostgreSQL/MinIO acceptance includes restricted-role RLS and a second Core/restart reading persistent assets without shared cache roots. See [cross-component testing](../CROSS_COMPONENT_TESTING.md). A successful base64 transfer does not establish model understanding of an image or PDF.
 
@@ -192,7 +223,7 @@ and media payload bytes. Every continuation reauthorizes the source even when
 its materialization was previously charged. The legacy text path is unchanged.
 Structured binary results must go through the shared Artifact reader and existing
 model content adapters; a base64-bearing ordinary string is not model media input.
-Native PDF capability checks and the lack of page rendering remain unchanged.
+PDF page rendering remains unavailable.
 See the [phase-four acceptance handoff](../review/artifact-phase4/README.md) for
 verification boundaries; documented behavior alone is not acceptance evidence.
 

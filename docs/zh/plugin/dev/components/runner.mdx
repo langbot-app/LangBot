@@ -32,6 +32,34 @@ lbp comp Runner
 
 定时会话任务或隔离 Agent 任务收到 `run.cancelled`，或收到带有 `code="cancelled"` 的 `run.failed` 时，本次运行记为 `cancelled`，原因为 `runner_cancelled`。调度器不会重试，即使已收到 `message.completed` 也不会投递待发送的回复。正常完成但主动选择不回复的运行仍算成功。
 
+## 读取附件并返回文件
+
+例如，用户上传两份带有整数 `amount` 列的 UTF-8 CSV。下面的 Runner 返回一份汇总表。它只使用标准库和插件 SDK，无需申请 Box 或获取聊天平台凭证。
+
+使用同一工作树里配套的 Core、Runtime 和 SDK。在 Runner 的 YAML 中声明 `spec.capabilities.multimodal_input: true`。将 `execution.python.attr` 设为 `SalesRunner`。按实际用途申请工具权限，直接回复需要 `event_reply`。
+
+```python
+import csv
+from io import StringIO
+
+from langbot_plugin.api.definition.components.runner import Runner, RunnerResult
+
+
+class SalesRunner(Runner):
+    async def run(self, ctx):
+        if not ctx.input.attachments:
+            yield RunnerResult.run_failed(ctx.run_id, error="Expected CSV input")
+            return
+        total = 0
+        async for file in ctx.files.inputs():
+            rows = csv.DictReader(StringIO(file.content.decode("utf-8")))
+            total += sum(int(row["amount"]) for row in rows)
+        await ctx.files.add("summary.csv", f"total\n{total}\n".encode(), mime_type="text/csv")
+        yield RunnerResult.run_completed(ctx.run_id)
+```
+
+`inputs()` 按需读取，缺少必需的附件时应让任务失败。`add()` 仅选定结果。成功结束后，聊天会将文件附在最终消息上，直接 Agent 回复原会话，仅获私有发布授权的任务将文件留给指定接收人。其他本地文件留在执行端。无需再次调用 `reply_files()`。
+
 ## 给外部 Agent 提供本次运行的资源
 
 在 `run(ctx)` 中用 `ctx.api` 调用 Host。如果外部 Agent 支持 MCP，可在调用期间打开 `AgentRunMCPAccess`。下面的 `client.run` 代表你的客户端，请按它的接口转换服务器配置，并在退出 `with` 前完成调用。不要记录或跨运行复用这份配置。

@@ -1440,6 +1440,71 @@ const jaJP = {
       page: '移動',
     },
   },
+  runtimeMachines: {
+    unreadable: '取得できません',
+    modelUnreadable: 'モデルを取得できません',
+    effortUnreadable: '推論レベルを取得できません',
+    bothUnreadable: 'モデルと推論レベルを取得できません',
+    clearOverride: '指定を解除',
+    noProvider: '未指定',
+    optionsFailed: '接続とログイン状態を確認してから更新してください。',
+    selectionMissing: '保存済みの選択肢は現在利用できません。',
+    connect: 'コンピューターを接続',
+    platform: 'OS',
+    headless: 'ブラウザーなし',
+    foreground: 'フォアグラウンドでのみ実行',
+    manual: 'ワンタイムコードを使用',
+    confirm: '接続してローカルのプログラムを有効化',
+    deny: '拒否',
+    approvedHint: '接続を承認しました',
+    denied: '接続を拒否しました',
+    invalid: 'リンクは無効です',
+    forbidden: 'このワークスペースへの接続権限がありません',
+    open: 'ランタイムを表示',
+    tab: 'ランタイム',
+    add: 'ランタイムを追加',
+    empty: 'ランタイムはまだありません',
+    pair: 'ランタイムを追加',
+    details: '接続の詳細',
+    id: 'ランタイム ID',
+    version: 'lbctl バージョン',
+    status: '状態',
+    actions: '{{name}} の操作',
+    revoke: '接続を解除',
+    revokeTitle: '「{{id}}」との接続を解除しますか？',
+    revokeHint:
+      'このコンピューターの接続許可が失効し、実行中のタスクが中断されます。再度使用するには接続し直してください。',
+    online: 'オンライン',
+    offline: 'オフライン',
+    paired: 'ペアリング済み',
+    lastSeen: '最終接続',
+    unapproved: 'インストール済み・未許可',
+    copy: 'コマンドをコピー',
+    remaining: '使い切りコマンドの有効期限まで {{time}}',
+    cancelPair: 'ペアリングを中止',
+    url: 'Core の URL',
+    urlHint:
+      'マシンからアクセスできる信頼済みの HTTPS URL を入力します。HTTP はループバックのみ使用できます。',
+    generate: 'コマンドを生成',
+    expired: 'コードの有効期限が切れました。コマンドを再生成してください。',
+    loadFailed: 'マシンの一覧を更新できません。もう一度お試しください。',
+    pairFailed: 'コードを生成できませんでした。名前と権限を確認してください。',
+    cancelFailed:
+      'キャンセルを確認できませんでした。期限が切れるまでコマンドを共有しないでください。',
+    revokeFailed:
+      '接続を解除できませんでした。一覧を更新してもう一度お試しください。',
+    nameHint: '制御文字を除く 1～64 文字で入力してください。',
+    local: 'Core と同じマシン',
+    pending: 'ペアリング待ち',
+    revoked: '接続解除済み',
+    expiredStatus: 'ペアリング期限切れ',
+    adapter: 'アダプターなし',
+    impact:
+      'エージェント {{agents}} · パイプライン {{pipelines}} · 実行中 {{runs}}',
+    create: 'エージェントを作成',
+    cancelPairHint:
+      'キャンセルすると未使用のペアリングコマンドがすぐに無効になります。',
+  },
   common: {
     settingsChanged:
       '他の場所で設定が更新されたため、変更を保存できませんでした。最新の設定を確認してから再試行してください。',
@@ -1713,7 +1778,6 @@ const jaJP = {
     modelName: 'モデル名',
     modelProvider: 'モデルプロバイダー',
     modelBaseURL: 'ベースURL',
-    modelAbilities: 'モデル機能',
     saveSuccess: '保存に成功しました',
     saveError: '保存に失敗しました：',
     createSuccess: '作成に成功しました',
@@ -1734,10 +1798,6 @@ const jaJP = {
     scanURLDescription:
       'モデルスキャンがモデル呼び出しと同じアドレスを使用しない場合は、実際のモデルリストのエンドポイントを入力してください。',
     apiKey: 'APIキー',
-    abilities: '機能',
-    selectModelAbilities: 'モデル機能を選択',
-    visionAbility: '視覚機能',
-    functionCallAbility: '関数呼び出し',
     reasoningAbility: '推論',
     webSearchAbility: 'ウェブ検索に対応',
     urlContextAbility: 'URL の読み取りに対応',
@@ -1768,9 +1828,6 @@ const jaJP = {
     object: 'オブジェクト',
     objectJsonPlaceholder: '{ "type": "disabled" }',
     invalidJsonObject: '値は有効なJSONオブジェクトである必要があります',
-    array: '配列',
-    arrayJsonPlaceholder: '[{ "key": "value" }]',
-    invalidJsonArray: '有効な JSON 配列を入力してください。',
     selectModelProvider: 'モデルプロバイダーを選択',
     modelProviderDescription: 'プロバイダーが提供するモデル名をご入力ください',
     modelManufacturer: 'モデルメーカー',
@@ -3292,6 +3349,8 @@ const jaJP = {
     installingRunner: '{{runner}} をインストールしています...',
     runnerInstallSuccess:
       '{{runner}} をインストールしました。インストール済み一覧から選択できます',
+    deprecatedCodingRunner:
+      'このコーディングプラグインは非推奨です。既存の設定は引き続き使えます。新しい接続には lbctl ランタイムをご利用ください。',
     selectedRunnerUnavailable: '選択した Runner は利用できません',
     selectedRunnerUnavailableDescription:
       '{{runner}} は現在登録されていません。別の Runner を選択するか、対応する拡張機能を復元してください。',
@@ -6218,6 +6277,8 @@ const jaJP = {
     issueCountHint:
       '問題のある手順はキャンバス上で赤く表示されます。修正すると実行できます。',
     steps: {
+      dispatch_agent: 'Agent に依頼',
+      agent_receipt: 'Agent の実行結果',
       start: '起点',
       llm: 'モデルを一度呼ぶ',
       classify: '分類',
@@ -6248,6 +6309,8 @@ const jaJP = {
       convert: 'メッセージ変換',
     },
     stepDesc: {
+      dispatch_agent: '保存済みの Agent に依頼し、次のステップへ進む',
+      agent_receipt: '依頼したタスクを確認、待機、またはキャンセルする',
       start: 'この流れが実行される条件',
       llm: 'プロンプト一つに回答一つ、ツールなし',
       classify: 'ユーザーの意図で分岐',
@@ -6320,6 +6383,10 @@ const jaJP = {
       noTarget: '処理先が未選択',
     },
     outputs: {
+      request_id: 'リクエスト ID',
+      run_id: 'Agent 実行 ID',
+      output_artifact_ids: '公開済みファイル ID',
+      delivery: 'ファイル送信結果',
       text: 'テキスト',
       sender_name: '送信者名',
       sender_id: '送信者 ID',
@@ -6363,6 +6430,12 @@ const jaJP = {
       id: '行 ID',
     },
     issues: {
+      dispatch_message_only:
+        'このワークフローに直接送られたメッセージからのみ依頼できます。',
+      invalid_delegation:
+        '固定 ID と正確なファイル名を指定してください。テンプレート、パス、ワイルドカード、重複は使えません。',
+      invalid_dispatch_source:
+        'ここに至るすべての経路で実行される依頼ステップを選択してください。',
       start_missing: '開始の手順がありません',
       not_tree: '手順の接続がループまたは重複しています',
       branch_unknown: '存在しない分岐につながっています',
@@ -7096,6 +7169,41 @@ const jaJP = {
       fields: '項目で答える',
       fieldsHint: '任意。各項目を後の手順で使え、回答は送られません',
       more: 'Agent のその他の設定',
+    },
+    delegation: {
+      recentChats: '最近のチャットを選択',
+      choosePeople: 'ユーザーを選択',
+      manualIds: 'ID を手入力',
+      recent: '最近のチャットから選ぶ',
+      chooseBot: 'ボットを選択すると最近のチャットが表示されます。',
+      privateOnly:
+        'このユーザーのみが選択した個人チャットでタスクを開始できます。',
+      membersHint:
+        '選択したユーザーのみがこれらのチャットでタスクを開始できます。メンバーに最近の個人チャットがない場合は、プラットフォームのユーザー ID を入力してください。',
+      emptyHint:
+        '該当する項目がありません。リストを閉じて ID を手入力できます。',
+      chatHint:
+        'プラットフォームのグループ ID、または個人チャットの相手のユーザー ID を入力します。',
+      senderHint:
+        '選択したボットが受信した送信者 ID を 1 行に 1 つ入力してください。表示名は使えません。',
+      batch: '一括貼り付け',
+      rows: '行を編集',
+      publication:
+        'ファイルを返信するには、選択した Agent のファイル公開先を現在のアカウントに設定してください。',
+      approval:
+        '保存すると、指定した送信者が許可されたチャットからこのボットを通じて Agent を実行できます。テストでは依頼をシミュレートします。',
+      allowed_chats: '許可するチャット',
+      allowed_senders: '許可する送信者 ID',
+      input_files: 'Agent に渡すファイル名',
+      reply_files: '元のチャットに返信する公開済みファイル名',
+      filesHint:
+        '正確なファイル名を 1 行に 1 つ入力します。空欄ではファイルを選択しません。',
+      ttl: '制限時間（1～3600 秒）',
+      source: '前の依頼ステップを選択',
+      action: '操作',
+      wait: '完了を待つ',
+      check: '状態を確認',
+      cancel: 'キャンセルを要求',
     },
     call: {
       target: 'どれを使うか',

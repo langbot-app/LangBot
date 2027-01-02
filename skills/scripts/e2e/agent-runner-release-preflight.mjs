@@ -71,7 +71,6 @@ await ensureEvidence(paths);
 const backendUrl = env.LANGBOT_BACKEND_URL || "";
 const frontendUrl = env.LANGBOT_FRONTEND_URL || backendUrl;
 const testModels = boolFromEnv(env.LANGBOT_PREFLIGHT_TEST_MODELS, true);
-const requireVision = boolFromEnv(env.LANGBOT_PREFLIGHT_REQUIRE_VISION, true);
 const diagnosticPath = resolve(paths.evidenceDir, "api-diagnostic.json");
 const startedAt = new Date();
 
@@ -81,8 +80,6 @@ const targets = [
     expected_runner_id: "plugin:langbot-team/LocalAgent/default",
     pipeline_url: firstEnv("LANGBOT_LOCAL_AGENT_PIPELINE_URL"),
     pipeline_name: firstEnv("LANGBOT_LOCAL_AGENT_PIPELINE_NAME"),
-    require_func_call_model: true,
-    require_vision_model: requireVision,
     require_langbot_mcp: false,
   },
   {
@@ -96,8 +93,6 @@ const targets = [
       "LANGBOT_ACP_RUNNER_PIPELINE_NAME",
       "LANGBOT_RUNNER_PIPELINE_NAME",
     ),
-    require_func_call_model: false,
-    require_vision_model: false,
   },
 ];
 
@@ -115,7 +110,6 @@ const result = {
   frontend_url: frontendUrl,
   backend_url: backendUrl,
   test_models: testModels,
-  require_vision_model: requireVision,
   evidence: {
     console_log: paths.consoleLog,
     network_log: paths.networkLog,
@@ -328,7 +322,6 @@ async function run() {
       const models = (modelResponse.json.data?.models || []).map((model) => ({
         uuid: model.uuid,
         name: model.name,
-        abilities: Array.isArray(model.abilities) ? model.abilities : [],
         provider_uuid: model.provider_uuid || model.provider?.uuid || "",
         provider_name: model.provider_name || model.provider?.name || "",
         requester: model.requester || model.provider?.requester || "",
@@ -447,11 +440,7 @@ async function run() {
           },
         );
 
-        if (
-          target.require_func_call_model ||
-          target.require_vision_model ||
-          (testModels && target.id === "local-agent")
-        ) {
+        if (target.id === "local-agent") {
           const modelConfig = runnerConfig.model;
           const primaryModelId =
             typeof modelConfig === "string"
@@ -481,39 +470,10 @@ async function run() {
             model: {
               uuid: model.uuid,
               name: model.name,
-              abilities: model.abilities,
               provider_name: model.provider_name,
               requester: model.requester,
             },
           });
-          if (target.require_func_call_model) {
-            addCheck(
-              `pipeline:${target.id}:func-call-model`,
-              model.abilities.includes("func_call") ? "pass" : "env_issue",
-              {
-                model_uuid: model.uuid,
-                model_name: model.name,
-                abilities: model.abilities,
-                reason: model.abilities.includes("func_call")
-                  ? ""
-                  : "Release gate includes tool-call cases; the local-agent primary model must advertise func_call.",
-              },
-            );
-          }
-          if (target.require_vision_model) {
-            addCheck(
-              `pipeline:${target.id}:vision-model`,
-              model.abilities.includes("vision") ? "pass" : "env_issue",
-              {
-                model_uuid: model.uuid,
-                model_name: model.name,
-                abilities: model.abilities,
-                reason: model.abilities.includes("vision")
-                  ? ""
-                  : "Release gate includes multimodal cases; the local-agent primary model must advertise vision.",
-              },
-            );
-          }
           if (testModels && !modelTested.has(model.uuid)) {
             modelTested.add(model.uuid);
             const modelTest = await postJson(

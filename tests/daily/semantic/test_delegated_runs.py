@@ -20,7 +20,7 @@ from langbot.pkg.entity.persistence.agent_run import AgentRun
 from langbot.pkg.entity.persistence.plugin import PluginSetting
 from tests.daily.semantic import semantic_examples
 from tests.daily.semantic.test_artifact_handoffs import EXECUTION, _core
-from tests.unit_tests.agent import test_orchestrator_integration as fixtures
+from tests.unit_tests.agent import orchestrator_helpers as fixtures
 
 pytestmark = pytest.mark.daily_semantic
 PLUGIN = Path(__file__).resolve().parents[3] / 'plugins/misc/AgentTeam'

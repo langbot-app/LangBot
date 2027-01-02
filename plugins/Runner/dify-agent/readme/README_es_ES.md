@@ -2,6 +2,8 @@
 
 `remove-think` (booleano, predeterminado `false`) oculta el razonamiento entre etiquetas think, incluso si está incompleto. `app-type` también admite `chatflow`.
 
+En tareas autorizadas sin destino de chat, indica en `publication-filenames` un nombre exacto de archivo de salida de Dify por línea. Déjalo en blanco para no publicar archivos.
+
 ## Descripción general
 
 Ejecuta una aplicación de Dify como LangBot Runner.

@@ -575,3 +575,128 @@ test('names work in every language of the interface', () => {
   assert.equal(template.cleanName('2 a-b.c'), 'abc');
   assert.equal(template.singleRef('a {{ msg.text }}'), null);
 });
+
+test('dispatch offers only the instruction as a template port and publishes typed receipt outputs', () => {
+  const catalog = load('catalog');
+  const dispatch = step('job', 'dispatch_agent', {
+    ...catalog.STEP_META.dispatch_agent.defaults(),
+    allowed_chats: '{{ trigger.chat_id }}',
+    input_files: '{{ trigger.text }}',
+  });
+  const receipt = step('result', 'agent_receipt', {
+    ...catalog.STEP_META.agent_receipt.defaults(),
+    dispatch_id: 'job',
+    reply_files: '{{ trigger.text }}',
+  });
+  for (const kind of ['dispatch_agent', 'agent_receipt']) {
+    assert.ok(catalog.EDITABLE_TYPES.has(kind));
+    assert.ok(catalog.PICKER_ORDER.includes(kind));
+  }
+  assert.equal(dispatch.config.ttl_seconds, 300);
+  assert.equal(dispatch.config.allowed_senders, '');
+  assert.equal(receipt.config.action, 'wait');
+  assert.deepEqual(ports.inputFields(dispatch), ['text']);
+  assert.deepEqual(ports.inputFields(receipt), []);
+  assert.deepEqual(ports.outputKeys(dispatch), [
+    'request_id',
+    'run_id',
+    'status',
+  ]);
+  assert.deepEqual(ports.outputKeys(receipt), [
+    ...ports.outputKeys(dispatch),
+    'output_artifact_ids',
+    'delivery',
+    'message_id',
+  ]);
+  assert.equal(
+    types.outputInfo(graph(), receipt, 'output_artifact_ids').type,
+    'list',
+  );
+});
+
+const scope = loadTs(
+  new URL(
+    '../../src/app/home/workflows/editor/delegation/delegation-fields.ts',
+    import.meta.url,
+  ),
+);
+
+test('delegation accepts only exact in-scope session identities and never treats groups as people', () => {
+  const allowed = {
+    bot_uuid: 'orders',
+    type: 'person',
+    session: 'person_ou_1:A',
+    id: 'ou_1:A',
+  };
+  assert.ok(scope.canSelectCandidate(allowed, 'orders', true));
+  assert.equal(scope.canSelectCandidate(allowed, 'other', true), false);
+  assert.equal(
+    scope.canSelectCandidate(
+      { ...allowed, session: 'person_ou_other' },
+      'orders',
+      false,
+    ),
+    false,
+  );
+  for (const invalid of [
+    '*',
+    'bad*',
+    'bad\nname',
+    '{{ member }}',
+    'bad?',
+    '',
+  ]) {
+    const entry = { ...allowed, session: 'person_' + invalid, id: invalid };
+    assert.equal(scope.canSelectCandidate(entry, 'orders', false), false);
+  }
+  const group = {
+    ...allowed,
+    type: 'group',
+    session: 'group_ou_1:A',
+    last_sender_name: 'Morgan',
+  };
+  assert.ok(scope.canSelectCandidate(group, 'orders', false));
+  assert.equal(scope.canSelectCandidate(group, 'orders', true), false);
+  assert.deepEqual(scope.scopeAfterChatSelection('', '', [group.session]), [
+    'group:ou_1:A',
+    '',
+  ]);
+});
+
+test('the sole private participant is visible and never auto-granted access to a group', () => {
+  const [chats, senders] = scope.scopeAfterChatSelection('', '', [
+    'person_ou_1:A',
+  ]);
+  assert.deepEqual([chats, senders], ['person:ou_1:A', 'ou_1:A']);
+  assert.deepEqual(scope.chatSelections(chats), ['person_ou_1:A']);
+  assert.deepEqual(
+    scope.scopeAfterChatSelection(chats, senders, [
+      'person_ou_1:A',
+      'group_team',
+    ]),
+    ['person:ou_1:A\ngroup:team', ''],
+  );
+  assert.deepEqual(scope.scopeAfterChatSelection(chats, senders, []), ['', '']);
+  assert.deepEqual(
+    scope.scopeAfterChatSelection('group:team', 'alice', [
+      'group_team',
+      'person_bob',
+    ]),
+    ['group:team\nperson:bob', 'alice'],
+  );
+});
+
+test('Workflow file lists allow empty selections and reject ambiguous file names and IDs', () => {
+  assert.equal(scope.validList('reply_files', ''), true);
+  assert.equal(scope.validList('input_files', 'signed contract.pdf'), true);
+  assert.equal(scope.validList('input_files', '../orders.xlsx'), false);
+  assert.equal(scope.validList('reply_files', 'draft.csv\ndraft.csv'), false);
+  assert.equal(scope.validList('allowed_senders', ''), false);
+  assert.equal(scope.validList('allowed_chats', 'group:'), false);
+  assert.equal(
+    scope.validList('allowed_chats', 'group:team:1\nperson:u_1'),
+    true,
+  );
+  assert.equal(scope.validList('allowed_chats', 'group:*'), false);
+  assert.equal(scope.validList('allowed_senders', '{{ sender }}'), false);
+});

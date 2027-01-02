@@ -283,3 +283,49 @@ async def test_remote_batches_stop_at_run_limit_before_next_rpc():
     with pytest.raises(ValueError, match="run byte limit"):
         await anext(files)
     ctx.api.read_input_attachments.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "outcome", ["ok", "failed", "cancelled", "unconfirmed", "revoked"]
+)
+async def test_remote_publication_requires_opt_in_selection_and_completion(outcome):
+    ctx = context(automatic=False)
+    caps = ctx.context.available_apis
+    caps.output_commit = True
+    caps.output_reply = False
+    ctx.commit_run_files = AsyncMock(return_value=[SimpleNamespace(id="id-1")])
+    assert remote_outputs.RemoteOutputs.for_run(ctx) is None
+    outputs = remote_outputs.RemoteOutputs.for_run(
+        ctx, publication_names={"report.txt"}
+    )
+    with pytest.raises(ValueError, match="not selected"):
+        await outputs.add(
+            "draft.txt", b"draft", mime_type="text/plain", source_id="draft"
+        )
+    ctx.api.register_run_output.assert_not_awaited()
+    await outputs.add("report.txt", b"ok", mime_type="text/plain", source_id="report")
+    if outcome == "unconfirmed":
+        ctx.commit_run_files.side_effect = TimeoutError("private")
+    if outcome == "revoked":
+        caps.output_commit = False
+
+    async def events():
+        if outcome in {"failed", "cancelled"}:
+            yield RunnerResult(type="run." + outcome, run_id=ctx.run_id, data={})
+        else:
+            yield RunnerResult.run_completed(ctx.run_id)
+
+    frames = [frame async for frame in outputs.finish(ctx, events())]
+    ctx.reply_files.assert_not_awaited()
+    if outcome in {"ok", "unconfirmed"}:
+        ctx.commit_run_files.assert_awaited_once_with(["id-1"])
+    else:
+        ctx.commit_run_files.assert_not_awaited()
+    if outcome in {"unconfirmed", "revoked"}:
+        assert frames[-1].type == "run.failed" and "private" not in str(frames[-1].data)
+        assert frames[-1].data["code"] == "runner.output_publication_unconfirmed"
+    else:
+        assert frames[-1].type == (
+            "run.completed" if outcome == "ok" else "run." + outcome
+        )

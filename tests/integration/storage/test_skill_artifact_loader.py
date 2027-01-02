@@ -18,7 +18,7 @@ from langbot.pkg.provider.tools.loaders.skill_authoring import SkillToolLoader
 from langbot.pkg.storage.artifacts import ArtifactError
 from tests.integration.skill.test_persistent_skill_replicas import _data, _zip_package, _NAME, _PNG, _GUIDE
 from tests.integration.storage.test_artifact_run_outputs import _start_run, _end_run
-from tests.integration.storage.test_artifacts import (
+from tests.integration.storage.artifact_helpers import (
     artifact_replicas,  # noqa: F401
     persistence_case,  # noqa: F401
     replicas,  # noqa: F401

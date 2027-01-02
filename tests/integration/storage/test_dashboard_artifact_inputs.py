@@ -12,7 +12,7 @@ import pytest
 import sqlalchemy as sa
 from langbot_plugin.api.entities.builtin.platform import events, message
 
-from langbot.pkg.box.binding import run_context
+from langbot.pkg.agent.runner.run_context import run_context
 from langbot.pkg.agent.runner import input_media, input_spool
 from langbot.pkg.agent.runner.dashboard_inputs import dashboard_upload
 from langbot.pkg.api.authz import PermissionDeniedError, WorkspaceRequiredError
@@ -25,7 +25,7 @@ from langbot.pkg.platform.sources.websocket_manager import WebSocketConnection
 from langbot.pkg.storage.artifacts import ArtifactError
 from tests.integration.storage.test_artifact_management import _pins, _system
 from tests.integration.storage.test_artifact_run_outputs import _start_run, _end_run
-from tests.integration.storage.test_artifacts import (
+from tests.integration.storage.artifact_helpers import (
     _expire,
     artifact_replicas,  # noqa: F401
     persistence_case,  # noqa: F401

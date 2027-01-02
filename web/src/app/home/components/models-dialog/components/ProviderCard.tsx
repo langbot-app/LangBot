@@ -69,7 +69,6 @@ interface ProviderCardProps {
   onAddModel: (
     modelType: ModelType,
     name: string,
-    abilities: string[],
     extraArgs: ExtraArg[],
     reasoningConfig: ReasoningConfig,
     contextLength?: number | null,
@@ -85,7 +84,6 @@ interface ProviderCardProps {
     modelId: string,
     modelType: ModelType,
     name: string,
-    abilities: string[],
     extraArgs: ExtraArg[],
     reasoningConfig: ReasoningConfig,
     contextLength?: number | null,
@@ -96,7 +94,6 @@ interface ProviderCardProps {
   onTestModel: (
     name: string,
     modelType: ModelType,
-    abilities: string[],
     extraArgs: ExtraArg[],
     reasoningConfig: ReasoningConfig,
   ) => Promise<void>;
@@ -466,7 +463,6 @@ export default function ProviderCard({
                     onDeleteModel={() => onDeleteModel(model.uuid, 'llm')}
                     onUpdateModel={(
                       name,
-                      abilities,
                       extraArgs,
                       reasoningConfig,
                       contextLength,
@@ -475,25 +471,13 @@ export default function ProviderCard({
                         model.uuid,
                         'llm',
                         name,
-                        abilities,
                         extraArgs,
                         reasoningConfig,
                         contextLength,
                       )
                     }
-                    onTestModel={(
-                      name,
-                      abilities,
-                      extraArgs,
-                      reasoningConfig,
-                    ) =>
-                      onTestModel(
-                        name,
-                        'llm',
-                        abilities,
-                        extraArgs,
-                        reasoningConfig,
-                      )
+                    onTestModel={(name, extraArgs, reasoningConfig) =>
+                      onTestModel(name, 'llm', extraArgs, reasoningConfig)
                     }
                     isSubmitting={isSubmitting}
                     isTesting={isTesting}
@@ -522,34 +506,17 @@ export default function ProviderCard({
                     onOpenDeleteConfirm={onOpenDeleteConfirm}
                     onCloseDeleteConfirm={onCloseDeleteConfirm}
                     onDeleteModel={() => onDeleteModel(model.uuid, 'embedding')}
-                    onUpdateModel={(
-                      name,
-                      abilities,
-                      extraArgs,
-                      reasoningConfig,
-                    ) =>
+                    onUpdateModel={(name, extraArgs, reasoningConfig) =>
                       onUpdateModel(
                         model.uuid,
                         'embedding',
                         name,
-                        abilities,
                         extraArgs,
                         reasoningConfig,
                       )
                     }
-                    onTestModel={(
-                      name,
-                      abilities,
-                      extraArgs,
-                      reasoningConfig,
-                    ) =>
-                      onTestModel(
-                        name,
-                        'embedding',
-                        abilities,
-                        extraArgs,
-                        reasoningConfig,
-                      )
+                    onTestModel={(name, extraArgs, reasoningConfig) =>
+                      onTestModel(name, 'embedding', extraArgs, reasoningConfig)
                     }
                     isSubmitting={isSubmitting}
                     isTesting={isTesting}
@@ -578,34 +545,17 @@ export default function ProviderCard({
                     onOpenDeleteConfirm={onOpenDeleteConfirm}
                     onCloseDeleteConfirm={onCloseDeleteConfirm}
                     onDeleteModel={() => onDeleteModel(model.uuid, 'rerank')}
-                    onUpdateModel={(
-                      name,
-                      abilities,
-                      extraArgs,
-                      reasoningConfig,
-                    ) =>
+                    onUpdateModel={(name, extraArgs, reasoningConfig) =>
                       onUpdateModel(
                         model.uuid,
                         'rerank',
                         name,
-                        abilities,
                         extraArgs,
                         reasoningConfig,
                       )
                     }
-                    onTestModel={(
-                      name,
-                      abilities,
-                      extraArgs,
-                      reasoningConfig,
-                    ) =>
-                      onTestModel(
-                        name,
-                        'rerank',
-                        abilities,
-                        extraArgs,
-                        reasoningConfig,
-                      )
+                    onTestModel={(name, extraArgs, reasoningConfig) =>
+                      onTestModel(name, 'rerank', extraArgs, reasoningConfig)
                     }
                     isSubmitting={isSubmitting}
                     isTesting={isTesting}
@@ -631,34 +581,17 @@ export default function ProviderCard({
                     onOpenDeleteConfirm={onOpenDeleteConfirm}
                     onCloseDeleteConfirm={onCloseDeleteConfirm}
                     onDeleteModel={() => onDeleteModel(model.uuid, 'asr')}
-                    onUpdateModel={(
-                      name,
-                      abilities,
-                      extraArgs,
-                      reasoningConfig,
-                    ) =>
+                    onUpdateModel={(name, extraArgs, reasoningConfig) =>
                       onUpdateModel(
                         model.uuid,
                         'asr',
                         name,
-                        abilities,
                         extraArgs,
                         reasoningConfig,
                       )
                     }
-                    onTestModel={(
-                      name,
-                      abilities,
-                      extraArgs,
-                      reasoningConfig,
-                    ) =>
-                      onTestModel(
-                        name,
-                        'asr',
-                        abilities,
-                        extraArgs,
-                        reasoningConfig,
-                      )
+                    onTestModel={(name, extraArgs, reasoningConfig) =>
+                      onTestModel(name, 'asr', extraArgs, reasoningConfig)
                     }
                     isSubmitting={isSubmitting}
                     isTesting={isTesting}
@@ -684,34 +617,17 @@ export default function ProviderCard({
                     onOpenDeleteConfirm={onOpenDeleteConfirm}
                     onCloseDeleteConfirm={onCloseDeleteConfirm}
                     onDeleteModel={() => onDeleteModel(model.uuid, 'tts')}
-                    onUpdateModel={(
-                      name,
-                      abilities,
-                      extraArgs,
-                      reasoningConfig,
-                    ) =>
+                    onUpdateModel={(name, extraArgs, reasoningConfig) =>
                       onUpdateModel(
                         model.uuid,
                         'tts',
                         name,
-                        abilities,
                         extraArgs,
                         reasoningConfig,
                       )
                     }
-                    onTestModel={(
-                      name,
-                      abilities,
-                      extraArgs,
-                      reasoningConfig,
-                    ) =>
-                      onTestModel(
-                        name,
-                        'tts',
-                        abilities,
-                        extraArgs,
-                        reasoningConfig,
-                      )
+                    onTestModel={(name, extraArgs, reasoningConfig) =>
+                      onTestModel(name, 'tts', extraArgs, reasoningConfig)
                     }
                     isSubmitting={isSubmitting}
                     isTesting={isTesting}

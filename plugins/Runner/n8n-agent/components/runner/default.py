@@ -6,13 +6,14 @@ Real n8n webhook integration supporting streaming and non-streaming responses.
 from __future__ import annotations
 
 import base64
-import contextlib
 import logging
 import math
 import typing
 import uuid
 
 from langbot_plugin.api.agent_tools.async_asset_gateway import register_assets
+from langbot_plugin.api.agent_tools.remote_outputs import iter_remote_inputs
+from langbot_plugin.api.agent_tools.run_files import remote_outputs
 from langbot_plugin.api.definition.components.runner.runner import Runner
 from langbot_plugin.api.entities.builtin.provider.message import MessageChunk
 from langbot_plugin.api.entities.builtin.runner import (
@@ -25,12 +26,6 @@ from pkg.n8n_client import (
     N8nConfigError,
 )
 from pkg.scoped_identity import scoped_identity
-
-try:
-    from langbot_plugin.api.agent_tools.remote_outputs import RemoteOutputs, iter_remote_inputs
-except ImportError:
-    RemoteOutputs = iter_remote_inputs = None
-
 
 logger = logging.getLogger(__name__)
 
@@ -289,21 +284,9 @@ class DefaultRunner(Runner):
             )
             return
 
-        outputs = (
-            RemoteOutputs.for_run(
-                ctx, enabled=config["output_files_enabled"] and config["response_handling"] != "ignore"
-            )
-            if RemoteOutputs
-            else None
+        outputs = remote_outputs(
+            ctx, enabled=config["output_files_enabled"] and config["response_handling"] != "ignore", error_prefix="n8n"
         )
-        events = self._run_webhook(ctx, config, outputs)
-        async with contextlib.aclosing(events):
-            outgoing = outputs.finish(ctx, events, error_prefix="n8n") if outputs is not None else events
-            async with contextlib.aclosing(outgoing):
-                async for result in outgoing:
-                    yield result
-
-    async def _run_webhook(self, ctx, config, outputs):
         client = AsyncN8nClient(
             webhook_url=config["webhook_url"],
             timeout=config["timeout"],
@@ -349,17 +332,15 @@ class DefaultRunner(Runner):
             payload[config["asset_gateway_input_name"]] = asset_registration.token
 
         try:
-            if config["input_files_enabled"] and iter_remote_inputs is not None:
+            if config["input_files_enabled"]:
                 # This Webhook consumes all requested files before sending a single payload.
-                caps = getattr(getattr(ctx, "context", None), "available_apis", None)
-                options = {"batch": True} if getattr(caps, "input_attachment_batches", False) else {}
                 binary = {
                     item.ref: {
                         "data": base64.b64encode(item.content).decode("ascii"),
                         "fileName": item.name,
                         "mimeType": item.mime_type,
                     }
-                    async for item in iter_remote_inputs(ctx, **options)
+                    async for item in iter_remote_inputs(ctx, batch=True)
                 }
                 if binary:
                     if "binary" in payload:

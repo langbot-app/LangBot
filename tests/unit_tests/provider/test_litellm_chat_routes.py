@@ -36,9 +36,7 @@ async def preset(app, file, name, *, base_url=None, level='provider_default'):
     )
     model = SimpleNamespace(
         provider=provider,
-        model_entity=SimpleNamespace(
-            name=name, abilities=['reasoning'], reasoning_config={'level': level}, extra_args={}
-        ),
+        model_entity=SimpleNamespace(name=name, reasoning_config={'level': level}, extra_args={}),
     )
     try:
         yield provider.requester, model

@@ -615,6 +615,38 @@ async def data_table(ap, context, data):
 
 
 @own(
+    'dispatch_agent',
+    _input('WorkflowDispatchAgentInput', step_id=(Text, ...), text=(str, '')),
+    _output('WorkflowDispatchAgentOutput', request_id=(str, ...), run_id=(str, ...), status=(str, ...)),
+    side_effect=True,
+)
+async def dispatch_agent(ap, context, data):
+    from ...workflow.delegation import run
+
+    return await run('dispatch_agent', {'text': data.text}, context.message, ap, context.runtime, data.step_id)
+
+
+@own(
+    'agent_receipt',
+    _input('WorkflowAgentReceiptInput', step_id=(Text, ...)),
+    _output(
+        'WorkflowAgentReceiptOutput',
+        request_id=(str, ...),
+        run_id=(str, ...),
+        status=(str, ...),
+        output_artifact_ids=(list[str], ...),
+        delivery=(str, ...),
+        message_id=(str, ''),
+    ),
+    side_effect=True,
+)
+async def agent_receipt(ap, context, data):
+    from ...workflow.delegation import run
+
+    return await run('agent_receipt', {}, context.message, ap, context.runtime, data.step_id)
+
+
+@own(
     'run_agent',
     _input(
         'ExecutionRunAgentInput',

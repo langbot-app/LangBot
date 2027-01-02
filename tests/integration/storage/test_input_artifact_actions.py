@@ -17,13 +17,13 @@ from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction as Ac
 
 from langbot.pkg.agent.runner.run_inputs import InputGrant
 from langbot.pkg.agent.runner import input_media
-from langbot.pkg.box.binding import run_context
+from langbot.pkg.agent.runner.run_context import run_context
 from langbot.pkg.agent.runner.session_registry import AgentRunSessionRegistry
 from langbot.pkg.api.context import PrincipalContext, PrincipalType
 from langbot.pkg.entity.persistence.artifact import Artifact
 from langbot.pkg.entity.persistence.agent_run import AgentRun
 from langbot.pkg.plugin import agent_run_support, input_attachment_actions
-from tests.integration.storage.test_artifacts import (
+from tests.integration.storage.artifact_helpers import (
     artifact_replicas,  # noqa: F401
     persistence_case,  # noqa: F401
     replicas,  # noqa: F401

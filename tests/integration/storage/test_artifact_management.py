@@ -18,7 +18,7 @@ from langbot.pkg.entity.persistence.workspace import WorkspaceMembership
 from langbot.pkg.storage import artifacts as artifact_module
 from langbot.pkg.storage.artifacts import ArtifactError
 from tests.integration.storage.test_artifact_run_outputs import _BODY, _create, _end_run, _start_run
-from tests.integration.storage.test_artifacts import (
+from tests.integration.storage.artifact_helpers import (
     _BODY as _UPLOAD_BODY,
     _expire,
     _upload,

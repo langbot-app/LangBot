@@ -14,7 +14,7 @@ from langbot.pkg.platform.sources.websocket_adapter import (
     WebSocketSession,
     platform_events,
 )
-from tests.integration.storage.test_artifacts import (
+from tests.integration.storage.artifact_helpers import (
     artifact_replicas,  # noqa: F401
     persistence_case,  # noqa: F401
     replicas,  # noqa: F401

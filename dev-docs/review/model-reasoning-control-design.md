@@ -76,7 +76,7 @@ Anthropic、Google 和 LiteLLM 的官方文档域名在本次环境中被浏览�
 
 - 管理员只能手写 `extra_args`，没有统一语义、能力提示和校验。
 - `remove-think` 名称容易被误解为关闭模型思考。
-- 模型扫描只识别 `vision` 和 `func_call`，没有 reasoning 能力。
+- 早期的模型扫描没有返回推理元数据。
 - 当前返回处理会把 `reasoning_content` 拼进 `<think>` 文本后删除原字段，可能损失多轮思考所需的结构化数据。
 - DeepSeek 思考模式需要在后续轮次回传 `reasoning_content`，当前链路不能保证完整保留。
 - Pipeline 只能选择模型，不能针对业务覆盖模型的思考策略。
@@ -133,7 +133,7 @@ Phase 1 不修改 `langbot-plugin-sdk` 的公共实体或运行时协议。现�
 
 ### 4.2 能力描述
 
-沿用现有 `LLMModel.abilities`，新增 `reasoning` 能力标记。同时由后端在 API 返回中计算只读的 `reasoning_capabilities`：
+后端在 API 返回中计算只读的 `reasoning_capabilities`。示例如下。
 
 ```json
 {
@@ -147,10 +147,9 @@ Phase 1 不修改 `langbot-plugin-sdk` 的公共实体或运行时协议。现�
 
 设计约束：
 
-- `abilities` 仍是用户可编辑的粗粒度能力，符合现有 `vision`、`func_call` 模式。
 - `reasoning_capabilities` 不持久化，优先从 LiteLLM 模型元数据计算，避免模型升级后数据库残留过期能力。
 - 无法识别的自定义模型返回 `supported: null`、`source: unknown`，不猜测。
-- 用户可手动添加 `reasoning` ability，但未知能力模型必须先通过“测试模型”验证显式策略。
+- 无法确认支持的别名仅允许 Provider Default。
 - UI 只展示后端声明可用的控件；未知模型保留 Provider Default 和高级参数入口。
 
 ### 4.3 持久化
@@ -272,7 +271,7 @@ UI 使用正向开关，保存时转换回 `remove-think = !showReasoning`。文
 
 模型页只承担能力管理和只读展示：
 
-1. `Reasoning` ability 复选框与 Vision、Function Calling 并列，供无法自动识别的自定义模型手动声明能力。
+1. 推理设置由服务端返回的协议和模型元数据决定。
 2. 模型卡片使用简短图标或 badge 标识 reasoning 能力。
 3. 模型页不提供可写思考挡位，避免模型默认值与流水线策略形成两个控制源。
 
@@ -386,7 +385,7 @@ Supported controls: effort=[low, medium, high].
 - LiteLLMRequester 增加能力查询、严格校验和参数翻译。
 - 支持 OpenAI、Anthropic、Gemini、DeepSeek、xAI、Ollama、OpenRouter 的已验证 LiteLLM 路径。
 - 修复结构化 reasoning 的非流式/流式保留。
-- 模型面板增加 reasoning ability 与只读能力标识。
+- 模型面板展示只读的推理能力。
 - Local Agent 主模型和每个 fallback 增加独立的请求级策略。
 
 ### Phase 2：国内 Provider

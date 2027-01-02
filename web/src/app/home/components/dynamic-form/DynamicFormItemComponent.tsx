@@ -1,5 +1,5 @@
 import { spaceLink } from '@/lib/space-link';
-import { hasModelReasoningAbility } from '@/app/home/components/reasoning/model-reasoning';
+import { modelSupportsReasoning } from '@/app/home/components/reasoning/model-reasoning';
 import PromptLibraryToolbar from '@/app/home/components/space-share/PromptLibraryToolbar';
 import {
   DynamicFormItemType,
@@ -86,6 +86,7 @@ import ToolResourceSelectors from '@/app/home/components/dynamic-form/ToolResour
 import ToolGroupChecklist from '@/app/home/components/tool-groups/ToolGroupChecklist';
 import { LANGBOT_MODELS_PROVIDER_REQUESTER } from '@/app/home/components/models-dialog/types';
 import ReasoningLevelPicker, {
+  ResetReasoningLevel,
   REASONING_LEVELS,
 } from '@/app/home/components/reasoning/ReasoningLevelPicker';
 import {
@@ -146,7 +147,6 @@ export default function DynamicFormItemComponent({
   onFileUploaded,
   setFormValue,
   systemContext,
-  requiredModelAbility,
   compactModelSelector = false,
   selectedModelLabel,
 }: {
@@ -156,7 +156,6 @@ export default function DynamicFormItemComponent({
   onFileUploaded?: (fileKey: string) => void;
   setFormValue?: (name: string, value: unknown) => void;
   systemContext?: Record<string, unknown>;
-  requiredModelAbility?: string;
   compactModelSelector?: boolean;
   selectedModelLabel?: string;
 }) {
@@ -632,11 +631,7 @@ export default function DynamicFormItemComponent({
       );
 
     case DynamicFormItemType.LLM_MODEL_SELECTOR:
-      const selectableModels = llmModels.filter(
-        (model) =>
-          !requiredModelAbility ||
-          model.abilities?.includes(requiredModelAbility),
-      );
+      const selectableModels = llmModels;
       // Separate space models from regular models
       const spaceModels = sortModelsByCatalog(
         selectableModels.filter(
@@ -1485,9 +1480,19 @@ export default function DynamicFormItemComponent({
         const model = llmModels.find(
           (candidate) => candidate.uuid === modelUuid,
         );
-        if (!hasModelReasoningAbility(model)) return null;
         const currentLevel =
           modelValue.reasoning[modelUuid] || 'provider_default';
+        if (!model) return null;
+        if (!modelSupportsReasoning(model)) {
+          return (
+            <ResetReasoningLevel
+              value={currentLevel}
+              onReset={() =>
+                updateModelReasoning(modelUuid, 'provider_default')
+              }
+            />
+          );
+        }
         const availableLevels = model?.reasoning_capabilities?.levels || [
           'provider_default',
         ];
@@ -2051,6 +2056,23 @@ export default function DynamicFormItemComponent({
       );
 
     case DynamicFormItemType.PROMPT_EDITOR: {
+      // Empty prompt lists are valid. Materialize the system message only on edit.
+      if (
+        config.name === 'session-prompt' &&
+        Array.isArray(field.value) &&
+        (field.value.length === 0 ||
+          (field.value.length === 1 && isSimplePrompt(field.value)))
+      ) {
+        return (
+          <InstructionEditor
+            value={field.value[0]?.content ?? ''}
+            onChange={(content) =>
+              field.onChange([{ role: 'system', content }])
+            }
+            onBlur={field.onBlur}
+          />
+        );
+      }
       if (!isSimplePrompt(field.value)) {
         return <StructuredFieldEditor field={field} prompt />;
       }

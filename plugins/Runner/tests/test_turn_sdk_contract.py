@@ -1,5 +1,6 @@
 """Test worker admission before any Runner code can handle a task."""
 
+import tomllib
 from importlib.metadata import version
 from pathlib import Path
 
@@ -33,8 +34,7 @@ def test_runner_sdk_floor_is_enforced_at_installation(name):
     meta = yaml.safe_load((root / "manifest.yaml").read_text())["metadata"]
     artifact = PluginArtifact("a" * 64, root, root, meta["author"], meta["name"], meta["version"])
     read = dependencies.PluginDependencyEnvironmentStore._read_requirements
-    # Box handoff and shared provider uploads both require the newer SDK.
-    minimum = "0.7.38" if name in {"LocalAgent", "coze-agent", "tbox-agent", "dify-agent"} else "0.7.37"
+    minimum = "0.7.38"
     if Version(version("langbot-plugin")) < Version(minimum):
         with pytest.raises(dependencies.DependencyEnvironmentPreparationError, match=minimum):
             read(artifact)
@@ -55,6 +55,9 @@ FIRST_CORE_WITH_SDK = {"0.7.37": "4.12.4"}
         "codex-agent",
         "claude-code-agent",
         "acp-agent-runner",
+        "coze-agent",
+        "dify-agent",
+        "tbox-agent",
         "dashscope-agent",
         "deerflow-agent",
         "langflow-agent",
@@ -63,7 +66,7 @@ FIRST_CORE_WITH_SDK = {"0.7.37": "4.12.4"}
         "weknora-agent",
     ],
 )
-def test_runner_minimum_core_ships_the_required_sdk(name):
+def test_runner_minimum_core_matches_the_required_sdk(name):
     root = Path(__file__).resolve().parents[1] / name
     meta = yaml.safe_load((root / "manifest.yaml").read_text())["metadata"]
     line = next(
@@ -74,4 +77,14 @@ def test_runner_minimum_core_ships_the_required_sdk(name):
     floor = line.split(">=", 1)[1].split(",", 1)[0].strip()
     minimum_core = meta.get("compatibility", {}).get("langbot", {}).get("min")
     assert minimum_core is not None, f"{name} must declare compatibility.langbot.min"
-    assert Version(str(minimum_core)) >= Version(FIRST_CORE_WITH_SDK[floor])
+    if floor in FIRST_CORE_WITH_SDK:
+        assert Version(str(minimum_core)) >= Version(FIRST_CORE_WITH_SDK[floor])
+        return
+
+    # The source checkout already pins 0.7.38. The 4.12.4 release shipped
+    # 0.7.37 and must reject these candidates via worker admission above.
+    # Updating the Core version forces a review of every staged manifest.
+    project = tomllib.loads((root.parents[2] / "pyproject.toml").read_text())["project"]
+    assert floor == "0.7.38"
+    assert f"langbot-plugin=={floor}" in project["dependencies"]
+    assert Version(str(minimum_core)) == Version(project["version"])

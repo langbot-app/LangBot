@@ -6,12 +6,10 @@ import {
   ArrowUpDown,
   Mic,
   Volume2,
-  Eye,
-  Wrench,
-  BrainCircuit,
   Check,
   RefreshCw,
 } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -36,7 +34,6 @@ import {
   TestResult,
 } from '../types';
 import ExtraArgsEditor from './ExtraArgsEditor';
-import WebCapabilities from './WebCapabilities';
 
 interface AddModelPopoverProps {
   isOpen: boolean;
@@ -48,7 +45,6 @@ interface AddModelPopoverProps {
   onAddModel: (
     modelType: ModelType,
     name: string,
-    abilities: string[],
     extraArgs: ExtraArg[],
     reasoningConfig: ReasoningConfig,
     contextLength?: number | null,
@@ -61,7 +57,6 @@ interface AddModelPopoverProps {
   onTestModel: (
     name: string,
     modelType: ModelType,
-    abilities: string[],
     extraArgs: ExtraArg[],
     reasoningConfig: ReasoningConfig,
   ) => Promise<void>;
@@ -110,7 +105,6 @@ export default function AddModelPopover({
   const [tab, setTab] = useState<ModelType>(defaultTab);
   const [mode, setMode] = useState<'manual' | 'scan'>('manual');
   const [name, setName] = useState('');
-  const [abilities, setAbilities] = useState<string[]>([]);
   const [contextLength, setContextLength] = useState('');
   const [extraArgs, setExtraArgs] = useState<ExtraArg[]>([]);
   const [scanLoading, setScanLoading] = useState(false);
@@ -128,7 +122,6 @@ export default function AddModelPopover({
       setTab(defaultTab);
       setMode(initialMode);
       setName('');
-      setAbilities([]);
       setContextLength('');
       setExtraArgs([]);
       setScanLoading(false);
@@ -158,7 +151,6 @@ export default function AddModelPopover({
     await onAddModel(
       tab,
       name,
-      abilities,
       extraArgs,
       DEFAULT_REASONING_CONFIG,
       parsedContextLength,
@@ -166,13 +158,7 @@ export default function AddModelPopover({
   };
 
   const handleTest = async () => {
-    await onTestModel(
-      name,
-      tab,
-      tab === 'llm' ? abilities : [],
-      extraArgs,
-      DEFAULT_REASONING_CONFIG,
-    );
+    await onTestModel(name, tab, extraArgs, DEFAULT_REASONING_CONFIG);
   };
 
   const handleScan = async () => {
@@ -192,14 +178,6 @@ export default function AddModelPopover({
     await onAddScannedModels(tab, selectedModels);
   };
 
-  const toggleAbility = (ability: string, checked: boolean) => {
-    if (checked) {
-      setAbilities([...abilities, ability]);
-    } else {
-      setAbilities(abilities.filter((a) => a !== ability));
-    }
-  };
-
   const toggleScannedModel = (
     model: ScannedProviderModel,
     checked: boolean,
@@ -209,38 +187,11 @@ export default function AddModelPopover({
       if (checked) {
         next[model.id] = {
           model,
-          abilities:
-            model.type === 'llm'
-              ? prev[model.id]?.abilities || model.abilities || []
-              : [],
         };
       } else {
         delete next[model.id];
       }
       return next;
-    });
-  };
-
-  const toggleScannedModelAbility = (
-    modelId: string,
-    ability: string,
-    checked: boolean,
-  ) => {
-    setSelectedScannedModels((prev) => {
-      const current = prev[modelId];
-      if (!current) return prev;
-
-      const nextAbilities = checked
-        ? [...current.abilities, ability]
-        : current.abilities.filter((item) => item !== ability);
-
-      return {
-        ...prev,
-        [modelId]: {
-          ...current,
-          abilities: nextAbilities,
-        },
-      };
     });
   };
 
@@ -263,7 +214,6 @@ export default function AddModelPopover({
       for (const model of selectableModels) {
         next[model.id] = {
           model,
-          abilities: model.type === 'llm' ? model.abilities || [] : [],
         };
       }
       setSelectedScannedModels(next);
@@ -382,53 +332,6 @@ export default function AddModelPopover({
 
                   {tab === 'llm' && (
                     <div className="space-y-2">
-                      <Label>{t('models.abilities')}</Label>
-                      <div className="flex flex-wrap gap-4">
-                        <div className="flex items-center gap-2">
-                          <Checkbox
-                            id="add-vision"
-                            checked={abilities.includes('vision')}
-                            onCheckedChange={(checked) =>
-                              toggleAbility('vision', checked as boolean)
-                            }
-                          />
-                          <Label htmlFor="add-vision" className="text-sm">
-                            <Eye className="h-3 w-3 inline mr-1" />
-                            {t('models.visionAbility')}
-                          </Label>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <Checkbox
-                            id="add-func-call"
-                            checked={abilities.includes('func_call')}
-                            onCheckedChange={(checked) =>
-                              toggleAbility('func_call', checked as boolean)
-                            }
-                          />
-                          <Label htmlFor="add-func-call" className="text-sm">
-                            <Wrench className="h-3 w-3 inline mr-1" />
-                            {t('models.functionCallAbility')}
-                          </Label>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <Checkbox
-                            id="add-reasoning"
-                            checked={abilities.includes('reasoning')}
-                            onCheckedChange={(checked) =>
-                              toggleAbility('reasoning', checked as boolean)
-                            }
-                          />
-                          <Label htmlFor="add-reasoning" className="text-sm">
-                            <BrainCircuit className="h-3 w-3 inline mr-1" />
-                            {t('models.reasoningAbility')}
-                          </Label>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {tab === 'llm' && (
-                    <div className="space-y-2">
                       <Label htmlFor="add-context-length">
                         {t('models.contextLength')}
                       </Label>
@@ -543,8 +446,6 @@ export default function AddModelPopover({
                             const isSelected = Boolean(
                               selectedScannedModels[model.id],
                             );
-                            const selectedAbilities =
-                              selectedScannedModels[model.id]?.abilities || [];
                             return (
                               <div
                                 key={model.id}
@@ -564,10 +465,15 @@ export default function AddModelPopover({
                                   <div className="min-w-0 flex-1">
                                     <div className="flex flex-wrap items-center gap-2 text-sm font-medium break-all">
                                       {model.name}
-                                      {model.type === 'llm' && (
-                                        <WebCapabilities
-                                          abilities={model.abilities}
-                                        />
+                                      {model.supports_web_search && (
+                                        <Badge variant="outline">
+                                          {t('models.webSearchAbility')}
+                                        </Badge>
+                                      )}
+                                      {model.supports_url_context && (
+                                        <Badge variant="outline">
+                                          {t('models.urlContextAbility')}
+                                        </Badge>
                                       )}
                                     </div>
                                     <div className="text-xs text-muted-foreground">
@@ -585,57 +491,6 @@ export default function AddModelPopover({
                                     </div>
                                   </div>
                                 </div>
-
-                                {model.type === 'llm' &&
-                                  isSelected &&
-                                  !model.already_added && (
-                                    <div className="flex gap-4 pl-7">
-                                      <div className="flex items-center gap-2">
-                                        <Checkbox
-                                          id={`scan-vision-${model.id}`}
-                                          checked={selectedAbilities.includes(
-                                            'vision',
-                                          )}
-                                          onCheckedChange={(checked) =>
-                                            toggleScannedModelAbility(
-                                              model.id,
-                                              'vision',
-                                              checked as boolean,
-                                            )
-                                          }
-                                        />
-                                        <Label
-                                          htmlFor={`scan-vision-${model.id}`}
-                                          className="text-sm"
-                                        >
-                                          <Eye className="h-3 w-3 inline mr-1" />
-                                          {t('models.visionAbility')}
-                                        </Label>
-                                      </div>
-                                      <div className="flex items-center gap-2">
-                                        <Checkbox
-                                          id={`scan-func-${model.id}`}
-                                          checked={selectedAbilities.includes(
-                                            'func_call',
-                                          )}
-                                          onCheckedChange={(checked) =>
-                                            toggleScannedModelAbility(
-                                              model.id,
-                                              'func_call',
-                                              checked as boolean,
-                                            )
-                                          }
-                                        />
-                                        <Label
-                                          htmlFor={`scan-func-${model.id}`}
-                                          className="text-sm"
-                                        >
-                                          <Wrench className="h-3 w-3 inline mr-1" />
-                                          {t('models.functionCallAbility')}
-                                        </Label>
-                                      </div>
-                                    </div>
-                                  )}
                               </div>
                             );
                           })

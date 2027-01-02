@@ -312,5 +312,93 @@
       "tests/unit_tests/pipeline/test_resprule.py::test_prefix_rule_removes_prefix_from_quote_reply",
       "tests/daily/test_platform_delivery.py::test_group_quote_interleaved_with_topics"
     ]
+  },
+  "CORE-01": {
+    "owner": "Core TaskManager",
+    "rule": "Each task gets an isolated default lifecycle scope list and defensively copies caller-supplied scopes.",
+    "also_check": "Mutating wrapper.scopes across TaskWrapper, create_task, and create_user_task; explicit empty scopes=[].",
+    "paths": [
+      "src/langbot/pkg/core/taskmgr.py"
+    ],
+    "tests": [
+      "tests/unit_tests/core/test_taskmgr.py::TestTaskWrapper::test_default_scopes_are_isolated_and_explicit_scopes_are_copied",
+      "tests/unit_tests/core/test_taskmgr.py::TestAsyncTaskManager::test_create_task_adds_to_list_and_isolates_default_scopes"
+    ]
+  },
+  "CORE-02": {
+    "owner": "Core TaskManager",
+    "rule": "Shutdown cancellation is idempotent across overlapping scopes without interrupting async cleanup, and wait_all drains dynamically registered tasks.",
+    "also_check": "Overlapping APPLICATION + PLATFORM scopes during ap.stopping=True, child tasks created while wait_all is running.",
+    "paths": [
+      "src/langbot/pkg/core/taskmgr.py"
+    ],
+    "tests": [
+      "tests/unit_tests/core/test_taskmgr.py::TestTaskWrapper::test_shutdown_cancel_is_idempotent_across_overlapping_scopes",
+      "tests/unit_tests/core/test_taskmgr.py::TestAsyncTaskManager::test_wait_all_drains_tasks_registered_while_waiting"
+    ]
+  },
+  "CORE-03": {
+    "owner": "Core TaskManager",
+    "rule": "Public task projections hide raw exception messages and tracebacks while preserving safe error codes, and TaskContext enforces max_log_chars.",
+    "also_check": "PermissionDeniedError, ApplicationAPIException details redaction, non-JSON results, log truncation marker.",
+    "paths": [
+      "src/langbot/pkg/core/taskmgr.py"
+    ],
+    "tests": [
+      "tests/unit_tests/core/test_taskmgr.py::TestTaskWrapper::test_public_dict_hides_exception_traceback",
+      "tests/unit_tests/core/test_taskmgr.py::TestTaskWrapper::test_public_dict_preserves_permission_and_version_incompatibility_codes",
+      "tests/unit_tests/core/test_taskmgr.py::TestTaskContext::test_trace_truncates_old_log_lines_beyond_max_log_chars"
+    ]
+  },
+  "VDB-01": {
+    "owner": "Vector Search",
+    "rule": "Valkey Search rejects boolean or non-finite numeric filter bounds and rejects scalar strings passed to $in or $nin.",
+    "also_check": "nan, inf, -inf, True/False in $gt/$gte/$lt/$lte, empty tuple/set vs list in $in/$nin.",
+    "paths": [
+      "src/langbot/pkg/vector/vdbs/valkey_search.py"
+    ],
+    "tests": [
+      "tests/unit_tests/vector/test_valkey_search_filter.py::TestFilterToFt::test_numeric_range_rejects_bool_and_non_finite",
+      "tests/unit_tests/vector/test_valkey_search_filter.py::TestFilterToFt::test_in_and_nin_reject_non_collection_operands"
+    ]
+  },
+  "VDB-02": {
+    "owner": "Vector Search",
+    "rule": "Valkey Search parenthesizes negated single-term KNN pre-filters and validates add_embeddings ID/vector lengths before index creation.",
+    "also_check": "Multi-condition pre-filters, match-all *, empty batch short-circuit, mismatched dimensions.",
+    "paths": [
+      "src/langbot/pkg/vector/vdbs/valkey_search.py"
+    ],
+    "tests": [
+      "tests/unit_tests/vector/test_valkey_search_filter.py::TestPublicApiWireContracts::test_vector_search_parenthesizes_negated_and_multi_term_prefilters",
+      "tests/unit_tests/vector/test_valkey_search_filter.py::TestPublicApiWireContracts::test_add_embeddings_rejects_mismatched_ids_before_ensuring_index"
+    ]
+  },
+  "MSG-06": {
+    "owner": "Platform Adapters",
+    "rule": "OneBot duplex transport closes idle connections promptly when bot placement is revoked.",
+    "also_check": "Placement probe semaphore sharing, forward WS reconnect backoff after endpoint disconnect.",
+    "paths": [
+      "src/langbot/pkg/platform/adapters/aiocqhttp/transport.py",
+      "src/langbot/pkg/platform/adapters/aiocqhttp/adapter.py"
+    ],
+    "tests": [
+      "tests/unit_tests/platform/test_onebot_transport.py::test_idle_placement_revocation_closes_connection",
+      "tests/unit_tests/platform/test_onebot_transport.py::test_forward_reconnects_after_endpoint_disconnect"
+    ]
+  },
+  "MSG-07": {
+    "owner": "Platform Adapters",
+    "rule": "Discord EBA adapter keeps streams open across tool-call rounds, recovers deleted preview messages, and drops bot/cached/preview edits before EBA dispatch.",
+    "also_check": "Terminal file delivery after tool round, discord.NotFound preview recovery, uncached edit HTTPException handling.",
+    "paths": [
+      "src/langbot/pkg/platform/adapters/discord/adapter.py"
+    ],
+    "tests": [
+      "tests/unit_tests/platform/test_discord_eba_adapter.py::test_discord_stream_keeps_tool_round_and_delivers_terminal_attachment",
+      "tests/unit_tests/platform/test_discord_eba_adapter.py::test_discord_stream_recovers_when_preview_message_was_deleted",
+      "tests/unit_tests/platform/test_discord_eba_adapter.py::test_discord_does_not_route_its_own_stream_edits",
+      "tests/unit_tests/platform/test_discord_eba_adapter.py::test_discord_uncached_edit_fetches_message_without_duplicate_or_preview_events"
+    ]
   }
 }

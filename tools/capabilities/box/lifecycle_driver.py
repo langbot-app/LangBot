@@ -23,7 +23,8 @@ from langbot_plugin.box.start_recovery import StartProbeResult as Probe
 from langbot_plugin.box.tenancy import namespace_session_id
 
 from langbot.pkg.box import service
-from langbot.pkg.box.binding import run_context
+from langbot.pkg.agent.runner.run_context import run_context
+from langbot.pkg.box.binding import binding_for
 from langbot.pkg.box.managed_turn import ManagedBoxTurn
 from langbot.pkg.box.runner import RunnerBoxService
 from sdk.tests.box.lifecycle_model import (
@@ -216,9 +217,9 @@ class LifecycleDriver:
 
     async def sibling_timeout(self, close=False, duplicate=False):
         a, b = await self.bindings()
-        first, second = run_context(a), run_context(b)
-        old = first.binding.session_generation
-        sid = first.binding.session_id
+        first, second = binding_for(a), binding_for(b)
+        old = first.session_generation
+        sid = first.session_id
         execute = self.service.execute_tool
         assert (await execute({'command': 'slow'}, a))['status'] == 'timed_out'
         starts = len(self.backend.start_calls)
@@ -231,10 +232,10 @@ class LifecycleDriver:
             with self.scheduler.hold('start_session') as entered:
                 task = asyncio.create_task(recover(0, a))
                 await entered.wait()
-                first.close()
+                run_context(a).close()
             with pytest.raises(BoxValidationError):
                 await task
-            assert first.binding.session_generation == old
+            assert first.session_generation == old
             assert self.backend.exec_calls[-1][1] == 'slow'
         elif duplicate:
             client = self.service.client
@@ -255,11 +256,11 @@ class LifecycleDriver:
                     assert (await recover(1, b))['ok']
                 assert (await pending)['ok']
             assert (await recover(0, a))['ok']
-            assert first.binding.session_generation == second.binding.session_generation != old
+            assert first.session_generation == second.session_generation != old
         else:
             results = await asyncio.gather(recover(0, a), recover(1, b))
             assert all(row['ok'] for row in results)
-            assert first.binding.session_generation == second.binding.session_generation != old
+            assert first.session_generation == second.session_generation != old
         assert len(self.backend.start_calls) == starts + 1
         await self.service.client.delete_session(sid, action_context=CTX)
         before = len(self.backend.exec_calls)
@@ -269,7 +270,7 @@ class LifecycleDriver:
 
     async def cleanup(self):
         a, _ = await self.bindings()
-        sid = run_context(a).binding.session_id
+        sid = binding_for(a).session_id
         start = len(self.scheduler.trace)
         with self.scheduler.hold('cleanup_run_files') as entered:
             task = asyncio.create_task(self.service.cleanup_run_files(a))

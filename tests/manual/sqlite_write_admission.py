@@ -13,9 +13,9 @@ from types import SimpleNamespace
 import pytest
 import sqlalchemy as sa
 from langbot.pkg.agent.runner.run_ledger_store import RunLedgerStore
-from langbot.pkg.box.binding import BoxRunContext, run_context
-from tests.utils.box import bind_run, make_binding
+from langbot.pkg.agent.runner.run_context import RunContext, run_context
 from langbot.pkg.agent.runner.output_files import commit_run_files
+from tests.utils.box import bind_run, make_binding
 from langbot.pkg.persistence.databases.sqlite import SQLiteDatabaseManager
 from tests.integration.storage.test_artifact_publication_policy import (
     _producer,
@@ -79,11 +79,13 @@ async def test_queue(artifact_replicas):
                     run = _run_context(case)
                     rid = run.trigger_principal.run_id
                     await seed_run(app, run, rid)
-                    state = bind_run(BoxRunContext(), make_binding(rid, 'session', {}, 'private'))
+                    query = SimpleNamespace(_execution_context=run, _output_publication=pub)
+                    state = RunContext.start(query, rid, run)
+                    bind_run(state, make_binding(rid, 'session', {}, 'private'))
                     for i in range(size):
                         asset = await app.artifact_service.create_run_output(run, f'{i}.txt', b'test', 'text/plain')
                         state.outputs.exported[str(i)] = {'id': str(i), 'artifact_id': asset['id']}
-                    queries.append(SimpleNamespace(_execution_context=run, _output_publication=pub, _box_run=state))
+                    queries.append(query)
                 lat = {k: [] for k in ('publish', 'append', 'first_write', 'read', 'queue')}
 
                 async def publish(query):

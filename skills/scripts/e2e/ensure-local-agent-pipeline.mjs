@@ -812,7 +812,6 @@ async function ensureFakeProviderModel({ backendUrl, token, baseUrl }) {
   const modelBody = {
     name: modelName,
     provider_uuid: provider.uuid,
-    abilities: ["func_call", "vision"],
     context_length: 8192,
     extra_args: {},
     prefered_ranking: 0,
@@ -1028,7 +1027,6 @@ async function ensureAndTestModel({ backendUrl, token, candidate }) {
       body: {
         name: candidate.name,
         provider_uuid: SPACE_PROVIDER_UUID,
-        abilities: candidate.abilities || [],
         context_length: candidate.context_length ?? null,
         extra_args: {},
         prefered_ranking: positiveInteger(candidate.prefered_ranking, 0),
@@ -1097,7 +1095,6 @@ function existingCandidate(model, source) {
     source,
     uuid: model.uuid,
     name: model.name,
-    abilities: model.abilities || [],
     context_length: model.context_length,
     prefered_ranking: model.prefered_ranking,
   };
@@ -1108,7 +1105,6 @@ function scannedCandidate(model) {
     source: "scanned-space",
     uuid: "",
     name: model.name || model.id,
-    abilities: model.abilities || [],
     context_length: model.context_length,
     prefered_ranking: model.prefered_ranking,
   };

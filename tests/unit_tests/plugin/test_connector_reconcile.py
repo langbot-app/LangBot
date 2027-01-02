@@ -6,6 +6,7 @@ import datetime
 import hashlib
 import io
 import json
+import logging
 import weakref
 import zipfile
 from contextlib import nullcontext
@@ -15,21 +16,33 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 import sqlalchemy as sa
-from langbot_plugin.entities.io.context import InstallationBinding, PluginExecutionMode
+from langbot_plugin.entities.io.actions.enums import LangBotToRuntimeAction as Action
+from langbot_plugin.entities.io.context import (
+    ApplyPluginInstallationRequest,
+    InstallationBinding,
+    PluginExecutionMode,
+    ReconcilePluginInstallationsRequest,
+)
 from langbot_plugin.runtime.plugin.mgr import PluginInstallSource
 
 from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.api.application.api import ApplicationAPI
 from langbot.pkg.api.application.contracts import ApplicationAPIException
 from langbot.pkg.api.application.plugin_capabilities import LEGACY_CAPABILITIES
+from langbot.pkg.entity.persistence.bot import Bot
 from langbot.pkg.entity.persistence.bstorage import BinaryStorage
+from langbot.pkg.entity.persistence.mcp import MCPServer
+from langbot.pkg.entity.persistence.pipeline import LegacyPipeline
 from langbot.pkg.entity.persistence.plugin import PluginSetting
+from langbot.pkg.entity.persistence.rag import KnowledgeBase
+from langbot.pkg.entity.persistence.workspace import WorkspaceExecutionState
+from langbot.pkg.plugin.handler import RuntimeConnectionHandler
 from langbot.pkg.plugin.connector import (
     PluginInstallationFailedError,
     PluginInstallationDesiredState,
     PluginRuntimeConnector,
 )
-from langbot.pkg.workspace.service import WorkspaceService
+from langbot.pkg.workspace import WorkspaceExecutionUnavailableError, WorkspaceService
 from langbot.pkg.plugin.errors import PluginNotInstalledError, PluginRuntimeNotConnectedError, PluginTombstonedError
 
 
@@ -149,14 +162,15 @@ def shared_connector(
 
     projection = iter(projected_bindings)
 
-    async def read_active_workspaces(read):
-        return [await read(binding) for binding in next(projection)]
+    async def read_plugin_workspaces(read):
+        return [await read(binding, None) for binding in next(projection)]
 
     app = SimpleNamespace(
         instance_config=SimpleNamespace(data={'plugin': {'enable': True}}),
         deployment=SimpleNamespace(mode='cloud'),
         workspace_service=SimpleNamespace(
-            read_active_workspaces=read_active_workspaces,
+            read_plugin_workspaces=read_plugin_workspaces,
+            require_active_projection=Mock(),
             get_execution_binding=AsyncMock(side_effect=get_execution_binding),
         ),
         persistence_mgr=SimpleNamespace(tenant_uow=None),
@@ -228,163 +242,399 @@ async def install_certified(connector, package):
     await connector.install_plugin(PluginInstallSource.LOCAL, {'plugin_file': package})
 
 
-@pytest.mark.asyncio
-async def test_shared_reconcile_uses_configured_cold_start_timeout():
-    binding = execution_binding('workspace-a')
-    setting = plugin_setting('01', 'a' * 64)
-    connector = shared_connector([[binding]], {'workspace-a': [setting]})
-    connector.ap.instance_config.data['plugin']['connect_timeout_seconds'] = 900
-    connector.handler = runtime_handler()
+class ProjectionRuntime(RuntimeConnectionHandler):
+    """Exercise real binding registration and SDK encoding with an offline transport."""
 
-    await connector._prepare_connected_runtime()
+    def __init__(self, app):
+        super().__init__(object(), disconnected, app)
+        self.desired = ()
+        self.timeout = None
+        self.missing = []
+        self.failure = None
+        self.files = {}
+        self.delivered = {}
 
-    assert connector.handler.reconcile_plugin_installations.await_args.kwargs['timeout'] == 900
+    async def send_file(self, content, suffix):
+        key = f'package-{len(self.files)}.{suffix}'
+        self.files[key] = content
+        return key
 
-
-@pytest.mark.asyncio
-async def test_shared_reconnect_replays_two_workspaces_and_removes_missing_projection():
-    binding_a = execution_binding('workspace-a')
-    binding_b = execution_binding('workspace-b')
-    setting_a = plugin_setting('01', 'a' * 64)
-    setting_b = plugin_setting('02', 'b' * 64)
-    connector = shared_connector(
-        [[binding_a, binding_b], [binding_a]],
-        {'workspace-a': [setting_a], 'workspace-b': [setting_b]},
-    )
-
-    first_handler = runtime_handler()
-    connector.handler = first_handler
-    await connector._prepare_connected_runtime()
-
-    first_desired = first_handler.reconcile_plugin_installations.await_args.args[0]
-    assert {state.binding.workspace_uuid for state in first_desired} == {'workspace-a', 'workspace-b'}
-
-    second_handler = runtime_handler()
-    connector.handler = second_handler
-    await connector._prepare_connected_runtime()
-
-    second_desired = second_handler.reconcile_plugin_installations.await_args.args[0]
-    assert [state.binding.workspace_uuid for state in second_desired] == ['workspace-a']
-    second_handler.unregister_installation_binding.assert_called_once_with(first_desired[1].binding)
-    assert set(connector._workspace_installations) == {'workspace-a'}
-    assert set(connector._known_desired_states) == {setting_a.installation_uuid}
-
-
-@pytest.mark.asyncio
-async def test_reconcile_reload_projects_certified_exact_artifact_to_shared_execution():
-    binding = execution_binding('workspace-a')
-    digest = 'a' * 64
-    setting = plugin_setting(
-        '01',
-        digest,
-        certification={
-            'artifact_digest': digest,
-            'normalized_digest': 'b' * 64,
-            'verification': 'valid',
-            'certificate_runtime_profile': 'shared-runtime-v1',
-            'certificate_component_model': 'stateless-v1',
-            'certificate_id': 'ed25519:trusted-issuer',
-            'runtime_profile': 'shared-runtime-v1',
-            'admission_code': 'CERTIFIED_PLUGIN_SHARED_ELIGIBLE',
-        },
-    )
-    connector = shared_connector([[binding]], {'workspace-a': [setting]})
-    connector.handler = runtime_handler()
-
-    await connector._prepare_connected_runtime()
-
-    desired = connector.handler.reconcile_plugin_installations.await_args.args[0][0]
-    assert desired.execution_mode is PluginExecutionMode.SHARED_CERTIFIED
-
-
-@pytest.mark.asyncio
-async def test_tombstoned_installation_is_not_registered_or_replayed():
-    binding = execution_binding('workspace-a')
-    setting = plugin_setting('01', 'a' * 64)
-    setting.tombstoned_at = datetime.datetime(2026, 12, 11)
-    connector = shared_connector([[binding]], {'workspace-a': [setting]})
-    connector.handler = runtime_handler()
-
-    await connector._prepare_connected_runtime()
-
-    connector.handler.register_installation_binding.assert_not_called()
-    connector.handler.reconcile_plugin_installations.assert_awaited_once_with((), timeout=300.0)
-    assert setting.enabled
-
-
-@pytest.mark.asyncio
-async def test_tombstoned_installation_target_raises_typed_error():
-    # HTTP maps the typed error to 409; a bare ValueError surfaced as a 500.
-    setting = plugin_setting('01', 'a' * 64)
-    setting.tombstoned_at = datetime.datetime(2026, 12, 11)
-    connector = shared_connector([], {'workspace-a': [setting]})
-    context = ExecutionContext(instance_uuid='instance-a', workspace_uuid='workspace-a', placement_generation=1)
-    connector._current_execution_context = AsyncMock(return_value=context)
-
-    with pytest.raises(PluginTombstonedError, match='unloaded due to inactivity'):
-        await connector._target_binding('author', 'plugin-01')
-    _, found = await connector._setting_for_plugin('author', 'plugin-01', require_enabled=False)
-    assert found is setting
-
-
-@pytest.mark.asyncio
-async def test_reconcile_reload_defaults_legacy_installation_to_dedicated_execution():
-    binding = execution_binding('workspace-a')
-    setting = plugin_setting('01', 'a' * 64)
-    connector = shared_connector([[binding]], {'workspace-a': [setting]})
-    connector.handler = runtime_handler()
-
-    await connector._prepare_connected_runtime()
-
-    desired = connector.handler.reconcile_plugin_installations.await_args.args[0][0]
-    assert desired.execution_mode is PluginExecutionMode.DEDICATED
-
-
-@pytest.mark.asyncio
-async def test_empty_projected_workspaces_do_not_retain_installation_sets():
-    binding_a = execution_binding('workspace-a')
-    binding_b = execution_binding('workspace-b')
-    connector = shared_connector(
-        [[binding_a, binding_b]],
-        {'workspace-a': [], 'workspace-b': []},
-    )
-    connector.handler = runtime_handler()
-
-    await connector._prepare_connected_runtime()
-
-    assert connector._workspace_installations == {}
-    assert connector._known_desired_states == {}
-    connector.handler.reconcile_plugin_installations.assert_awaited_once_with((), timeout=300.0)
-
-
-@pytest.mark.asyncio
-async def test_shared_reconcile_logs_workspace_installation_counts_and_elapsed_time():
-    binding_a = execution_binding('workspace-a')
-    binding_b = execution_binding('workspace-b')
-    setting_a = plugin_setting('01', 'a' * 64)
-    setting_b = plugin_setting('02', 'b' * 64)
-    connector = shared_connector(
-        [[binding_a, binding_b]],
-        {'workspace-a': [setting_a], 'workspace-b': [setting_b]},
-    )
-    connector.handler = runtime_handler()
-    await connector._prepare_connected_runtime()
-
-    matching_calls = [
-        call
-        for call in connector.ap.logger.info.call_args_list
-        if call.args
-        and call.args[0]
-        == (
-            'Shared plugin runtime reconcile completed: workspaces=%d desired_installations=%d '
-            'elapsed_seconds=%.3f core_load_seconds=%.3f runtime_apply_seconds=%.3f'
+    async def call_action(self, action, data, **kwargs):
+        if action == Action.RECONCILE_PLUGIN_INSTALLATIONS:
+            self.timeout = kwargs['timeout']
+            self.desired = ReconcilePluginInstallationsRequest.model_validate(data).installations
+            return {
+                'failed_installations': [self.failure] if self.failure and not self.missing else [],
+                'missing_artifacts': list(self.missing),
+            }
+        assert action == Action.APPLY_PLUGIN_INSTALLATION
+        binding = self.require_outbound_installation_context()
+        request = ApplyPluginInstallationRequest.model_validate(data)
+        self.delivered[binding.installation_uuid] = (
+            self.files[request.artifact_file_key],
+            request.enabled,
+            request.execution_mode,
         )
+        if self.failure and self.failure['installation_uuid'] == binding.installation_uuid:
+            return {'state': 'failed', **self.failure}
+        return {'state': 'running'}
+
+
+async def disconnected(*_):
+    return False
+
+
+@pytest.fixture
+async def projected(projected_app, plugin_db):
+    core = PluginRuntimeConnector(projected_app, disconnected)
+    projected_app.plugin_connector = core
+    core.handler = ProjectionRuntime(projected_app)
+    rows = []
+    for index, suffix in enumerate(('a', 'b'), 1):
+        package = f'package-{suffix}'.encode()
+        digest = hashlib.sha256(package).hexdigest()
+        context = ExecutionContext(**vars(execution_binding(f'workspace-{suffix}')))
+        info = {'_artifact_storage': 'tenant_binary_storage_v1'}
+        if index == 1:
+            info['_certification'] = {
+                'artifact_digest': digest,
+                'normalized_digest': 'b' * 64,
+                'verification': 'valid',
+                'certificate_runtime_profile': 'shared-runtime-v1',
+                'certificate_component_model': 'stateless-v1',
+                'certificate_id': 'ed25519:trusted-issuer',
+                'runtime_profile': 'shared-runtime-v1',
+                'admission_code': 'CERTIFIED_PLUGIN_SHARED_ELIGIBLE',
+            }
+        row = PluginSetting(
+            workspace_uuid=context.workspace_uuid,
+            plugin_author='author',
+            plugin_name='engine',
+            artifact_digest=digest,
+            install_source='local',
+            install_info=info,
+            permission_declaration={},
+        )
+        plugin_db.add(row)
+        rows.append(row)
+    await plugin_db.commit()
+    for row, package in zip(rows, (b'package-a', b'package-b'), strict=True):
+        context = ExecutionContext(**vars(execution_binding(row.workspace_uuid)))
+        await core._store_artifact_package(context, row.artifact_digest, package)
+    return core, rows
+
+
+@pytest.fixture
+async def boot(projected, plugin_db):
+    core, _ = projected
+    async with plugin_db.bind.begin() as conn:
+        for model in (Bot, MCPServer, LegacyPipeline, KnowledgeBase):
+            await conn.run_sync(model.__table__.create)
+
+    async def build():
+        await core.ap.workspace_service.prime_startup_execution_bindings(metadata_keys=())
+        core.ap.workspace_service.release_startup_execution_bindings()
+
+    return build
+
+
+def observe_tenant_reads(monkeypatch, manager):
+    opened = []
+    tenant = manager.tenant_uow
+
+    @contextlib.asynccontextmanager
+    async def observe(workspace):
+        if manager.current_session() is None:
+            assert manager.current_scope() is None
+            opened.append(workspace)
+        async with tenant(workspace) as uow:
+            yield uow
+
+    monkeypatch.setattr(manager, 'tenant_uow', observe)
+    return opened
+
+
+@pytest.mark.parametrize('change', ['install', 'upgrade', 'disable', 'enable', 'config', 'uninstall', 'restore'])
+async def test_first_replay_sees_writes_after_build(projected, boot, plugin_db, monkeypatch, change):
+    core, (a, b) = projected
+    workspace = a.workspace_uuid
+    if change == 'install':
+        await plugin_db.delete(a)
+    elif change == 'enable':
+        a.enabled = False
+    elif change == 'restore':
+        a.tombstoned_at = datetime.datetime(2026, 12, 11)
+    await plugin_db.commit()
+    await boot()
+
+    manager = core.ap.persistence_mgr
+    scope = PluginSetting.workspace_uuid == workspace
+    async with manager.tenant_uow(workspace) as uow:
+        if change == 'install':
+            await uow.execute(
+                sa.insert(PluginSetting).values(
+                    workspace_uuid=workspace, plugin_author='new', plugin_name='first', artifact_digest=OLD_DIGEST
+                )
+            )
+        elif change == 'uninstall':
+            await uow.execute(sa.delete(PluginSetting).where(scope))
+        elif change == 'restore':
+            row = await uow.session.scalar(sa.select(PluginSetting).where(scope))
+            row.tombstoned_at = None
+            row.runtime_revision += 1
+        else:
+            values = {
+                'upgrade': dict(runtime_revision=2, artifact_digest=OLD_DIGEST, install_info={}),
+                'config': dict(runtime_revision=2, config={'limit': 3}),
+                'disable': dict(enabled=False),
+                'enable': dict(enabled=True),
+            }[change]
+            await manager.execute_async(sa.update(PluginSetting).where(scope).values(**values))
+
+    opened = observe_tenant_reads(monkeypatch, manager)
+    await core._prepare_connected_runtime()
+    assert opened == [workspace]
+    *changed, unchanged = core.handler.desired
+    assert unchanged.binding.installation_uuid == b.installation_uuid
+    if change == 'uninstall':
+        assert changed == []
+    else:
+        (desired,) = changed
+        assert desired.binding.workspace_uuid == workspace
+        assert desired.binding.artifact_digest == (
+            OLD_DIGEST if change in ('install', 'upgrade') else a.artifact_digest
+        )
+        assert desired.binding.runtime_revision == (2 if change in ('upgrade', 'config', 'restore') else 1)
+        assert desired.enabled == (change != 'disable')
+        if change == 'install':
+            assert desired.binding.installation_uuid != a.installation_uuid
+
+
+async def test_first_replay_checks_new_and_changed_placements(projected, boot, plugin_db, monkeypatch):
+    core, (a, b) = projected
+    placement_a = await plugin_db.get(WorkspaceExecutionState, a.workspace_uuid)
+    placement_b = await plugin_db.get(WorkspaceExecutionState, b.workspace_uuid)
+    placement_b.state = 'inactive'
+    await plugin_db.commit()
+    await boot()
+    placement_a.active_generation += 1
+    placement_b.state = 'active'
+    await plugin_db.commit()
+    opened = observe_tenant_reads(monkeypatch, core.ap.persistence_mgr)
+    await core.reconcile_projected_workspaces()
+    assert sorted(opened) == [a.workspace_uuid, b.workspace_uuid]
+    assert [(s.binding.workspace_uuid, s.binding.placement_generation) for s in core.handler.desired] == [
+        (a.workspace_uuid, 2),
+        (b.workspace_uuid, 1),
     ]
-    assert len(matching_calls) == 1
-    assert matching_calls[0].args[1:3] == (2, 2)
-    elapsed, core_load, runtime_apply = matching_calls[0].args[3:6]
-    assert elapsed >= core_load >= 0
-    assert runtime_apply >= 0
+
+
+async def test_first_replay_filters_retired_and_tombstoned_plugins_without_rereading(
+    projected, boot, plugin_db, monkeypatch
+):
+    core, (a, b) = projected
+    plugin_db.add(
+        PluginSetting(workspace_uuid=a.workspace_uuid, plugin_author='langbot-team', plugin_name='GeneralParsers')
+    )
+    plugin_db.add(
+        PluginSetting(
+            workspace_uuid=a.workspace_uuid,
+            plugin_author='local',
+            plugin_name='idle',
+            tombstoned_at=datetime.datetime(2026, 12, 11),
+        )
+    )
+    await plugin_db.commit()
+    await boot()
+    (await plugin_db.get(WorkspaceExecutionState, b.workspace_uuid)).write_fenced = True
+    await plugin_db.commit()
+    opened = observe_tenant_reads(monkeypatch, core.ap.persistence_mgr)
+    await core.reconcile_projected_workspaces()
+    assert not opened
+    (only,) = core.handler.desired
+    assert only.binding.installation_uuid == a.installation_uuid
+    assert only.execution_mode is PluginExecutionMode.SHARED_CERTIFIED
+    await core.reconcile_projected_workspaces()
+    assert opened == [a.workspace_uuid]
+    assert core.handler.desired == (only,)
+
+
+async def test_expired_empty_discovery_never_removes_plugins_and_retry_reads_live(
+    projected, boot, plugin_db, monkeypatch
+):
+    core, (a, b) = projected
+    await boot()
+    await plugin_db.execute(sa.update(WorkspaceExecutionState).values(write_fenced=True))
+    await plugin_db.commit()
+    manager = core.ap.persistence_mgr
+    discover = manager.instance_discovery_uow
+    core.ap.deployment.multi_workspace_enabled = True
+    directory = core.ap.directory_projection_service = Mock()
+
+    @contextlib.asynccontextmanager
+    async def expire(instance):
+        async with discover(instance) as uow:
+            yield uow
+        directory.require_ready.side_effect = RuntimeError('Cloud directory projection is stale')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(manager, 'instance_discovery_uow', expire)
+        with pytest.raises(WorkspaceExecutionUnavailableError, match='projection is stale'):
+            await core.reconcile_projected_workspaces()
+    assert core.handler.timeout is None
+    directory.require_ready.side_effect = None
+    await plugin_db.execute(sa.update(WorkspaceExecutionState).values(write_fenced=False))
+    a.runtime_revision += 1
+    await plugin_db.commit()
+    opened = observe_tenant_reads(monkeypatch, manager)
+    await core.reconcile_projected_workspaces()
+    assert sorted(opened) == [a.workspace_uuid, b.workspace_uuid]
+    assert core.handler.desired[0].binding.runtime_revision == 2
+
+
+async def test_expiry_during_tenant_reread_never_sends_partial_replay(projected, boot, plugin_db, monkeypatch):
+    core, (_, b) = projected
+    await boot()
+    (await plugin_db.get(WorkspaceExecutionState, b.workspace_uuid)).active_generation += 1
+    await plugin_db.commit()
+    core.ap.deployment.multi_workspace_enabled = True
+    directory = core.ap.directory_projection_service = Mock()
+    read = core._load_workspace_settings
+
+    async def expire(context):
+        assert context.workspace_uuid == b.workspace_uuid
+        rows = await read(context)
+        directory.require_ready.side_effect = RuntimeError('Cloud directory projection is stale')
+        return rows
+
+    monkeypatch.setattr(core, '_load_workspace_settings', expire)
+    with pytest.raises(WorkspaceExecutionUnavailableError, match='projection is stale'):
+        await core.reconcile_projected_workspaces()
+    assert core.handler.timeout is None
+
+
+async def test_connection_failure_before_replay_discards_snapshot(projected, boot, monkeypatch):
+    from langbot.pkg.plugin import connector
+
+    core, (a, b) = projected
+    await boot()
+
+    def offline(*, make_connection_failed_callback, **kwargs):
+        async def run(callback):
+            await make_connection_failed_callback(None, ConnectionError('offline'))
+
+        return SimpleNamespace(run=run)
+
+    monkeypatch.setattr(connector.constants, 'instance_id', 'instance-a')
+    monkeypatch.setattr(connector.ws_client_controller, 'WebSocketClientController', offline)
+    monkeypatch.setattr(core, 'select_runtime_transport', lambda **kwargs: 'websocket')
+    monkeypatch.setattr(core, '_load_worker_policy', Mock())
+    monkeypatch.setattr(core, '_control_headers', lambda: {})
+    with pytest.raises(PluginRuntimeNotConnectedError, match='offline'):
+        await core.initialize()
+    core.handler = ProjectionRuntime(core.ap)
+    opened = observe_tenant_reads(monkeypatch, core.ap.persistence_mgr)
+    await core._prepare_connected_runtime()
+    assert sorted(opened) == [a.workspace_uuid, b.workspace_uuid]
+
+
+async def test_first_replay_rejects_duplicate_installations_before_sending(projected, boot, monkeypatch):
+    from langbot.pkg.workspace import startup
+
+    core, (a, _) = projected
+    # The database normally enforces uniqueness. Simulate conflicting input to the replay.
+    monkeypatch.setattr(startup, 'startup_settings', AsyncMock(side_effect=[[a, a], []]))
+    await boot()
+    with pytest.raises(ValueError, match='Duplicate plugin installation UUID'):
+        await core.reconcile_projected_workspaces()
+    assert core.handler.timeout is None
+
+
+@pytest.mark.asyncio
+async def test_projection_replay_tracks_current_workspaces_and_installed_revisions(projected, plugin_db, caplog):
+    core, (a, b) = projected
+    core.ap.instance_config.data['plugin']['connect_timeout_seconds'] = 900
+    b.enabled = False
+    await plugin_db.commit()
+    runtime = core.handler
+    with caplog.at_level(logging.INFO, logger=core.ap.logger.name):
+        await core._prepare_connected_runtime()  # Actual reconnect entry point.
+    assert runtime.timeout == 900
+    first, second = runtime.desired
+    assert first.binding.installation_uuid == a.installation_uuid
+    assert first.enabled and first.execution_mode is PluginExecutionMode.SHARED_CERTIFIED
+    assert second.binding.installation_uuid == b.installation_uuid
+    assert not second.enabled and second.execution_mode is PluginExecutionMode.DEDICATED
+    assert 'workspaces=2' in caplog.text and 'desired_installations=2' in caplog.text
+    for state, row in zip(runtime.desired, (a, b), strict=True):
+        assert state.binding.workspace_uuid == row.workspace_uuid
+        assert runtime.has_installation_binding(state.binding, plugin_author='author', plugin_name='engine')
+        assert core.installation_count(row.workspace_uuid) == 1
+    summary = core.runtime_ops_reporter.build_payload({})['core']['reconcile']
+    assert summary['last_ok'] and summary['last_duration_ms'] >= 0
+
+    placement = await plugin_db.get(WorkspaceExecutionState, b.workspace_uuid)
+    placement.write_fenced = True
+    a.runtime_revision += 1
+    await plugin_db.commit()
+    await core.reconcile_projected_workspaces()
+    (current,) = runtime.desired
+    assert current.binding == first.binding.model_copy(update={'runtime_revision': 2})
+    assert await core.get_installation_binding(a.workspace_uuid, a.installation_uuid) == current.binding
+    assert core.installation_count(b.workspace_uuid) == 0
+    assert not runtime.has_installation_binding(second.binding, plugin_author='author', plugin_name='engine')
+
+    a.tombstoned_at = datetime.datetime(2026, 12, 11)
+    await plugin_db.commit()
+    await core.reconcile_projected_workspaces()
+    assert runtime.desired == ()
+    assert not runtime.has_installation_binding(current.binding, plugin_author='author', plugin_name='engine')
+    assert core.runtime_ops_reporter.build_payload({})['core']['desired_states']['total'] == 0
+    # No per-workspace allocation for the many empty accounts on a shared runtime.
+    assert not core._workspace_installations
+    await core.require_workspace_context(ExecutionContext(**vars(execution_binding(a.workspace_uuid))))
+    with pytest.raises(PluginTombstonedError, match='unloaded due to inactivity'):
+        await core.get_plugin_icon('author', 'engine')
+    await plugin_db.refresh(a)
+    assert a.enabled
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('repair', [False, True], ids=['reported', 'missing-packages'])
+async def test_projection_repair_is_scoped_and_health_recovers_after_failure(projected, repair, caplog):
+    core, (a, b) = projected
+    runtime = core.handler
+    failure = {
+        'installation_uuid': a.installation_uuid,
+        'error_code': 'dependency_prepare_failed',
+        'message': 'Plugin dependency installer exited with code 1',
+    }
+    runtime.failure = failure
+    if repair:
+        runtime.missing = [a.installation_uuid, b.installation_uuid]
+    result = await core.reconcile_projected_workspaces()
+    assert result['failed_installations'] == [failure]
+    if repair:
+        assert runtime.delivered == {
+            a.installation_uuid: (b'package-a', True, PluginExecutionMode.SHARED_CERTIFIED),
+            b.installation_uuid: (b'package-b', True, PluginExecutionMode.DEDICATED),
+        }
+    report = core.runtime_ops_reporter.build_payload({})
+    assert report['core']['desired_states']['total'] == 2
+    assert not report['core']['reconcile']['last_ok']
+    assert report['core']['reconcile']['failed_installations'] == 1
+    (problem,) = report['failures']
+    assert problem['workspace_uuid'] == a.workspace_uuid
+    assert {key: problem[key] for key in failure} == failure
+    assert problem['observed_at'].endswith('Z')
+    assert 'dependency_prepare_failed' in caplog.text
+
+    runtime.failure = None
+    runtime.missing.clear()
+    await core.reconcile_projected_workspaces()
+    report = core.runtime_ops_reporter.build_payload({})
+    assert report['core']['reconcile']['last_ok']
+    assert not report['failures']
 
 
 @pytest.mark.asyncio
@@ -425,37 +675,14 @@ async def test_shared_reconcile_reads_each_workspace_in_one_tenant_transaction_a
     service.get_execution_binding = validate
     connector.ap.workspace_service = service
     connector._load_workspace_settings = load
-    handler = runtime_handler()
+    handler = ProjectionRuntime(connector.ap)
     connector.handler = handler
-    await connector._prepare_connected_runtime()
+    await connector.reconcile_projected_workspaces()
 
     # Validation and the settings read share one transaction per Workspace.
     assert sorted(entered) == sorted(workspaces)
     assert 1 < max_active <= 4
-    desired = handler.reconcile_plugin_installations.await_args.args[0]
-    assert [state.binding.workspace_uuid for state in desired] == workspaces
-
-
-@pytest.mark.asyncio
-async def test_fresh_shared_runtime_cache_replays_persisted_local_package():
-    package = b'local-lbpkg-bytes'
-    digest = hashlib.sha256(package).hexdigest()
-    binding = execution_binding('workspace-a')
-    setting = plugin_setting('01', digest)
-    connector = shared_connector([[binding]], {'workspace-a': [setting]})
-    connector.handler = runtime_handler(missing_artifacts=[setting.installation_uuid])
-    connector._load_artifact_package = AsyncMock(return_value=package)
-
-    await connector._prepare_connected_runtime()
-
-    desired = connector.handler.reconcile_plugin_installations.await_args.args[0][0]
-    connector._load_artifact_package.assert_awaited_once()
-    connector.handler.apply_plugin_installation.assert_awaited_once_with(
-        desired.binding,
-        artifact_package=package,
-        enabled=True,
-        execution_mode=PluginExecutionMode.DEDICATED,
-    )
+    assert [state.binding.workspace_uuid for state in handler.desired] == workspaces
 
 
 @pytest.mark.asyncio
@@ -1078,98 +1305,6 @@ async def test_apply_dependency_failure_raises_stable_observable_error():
 
 
 @pytest.mark.asyncio
-async def test_shared_reconcile_records_one_failure_without_blocking_other_state():
-    binding_a = execution_binding('workspace-a')
-    binding_b = execution_binding('workspace-b')
-    setting_a = plugin_setting('01', 'a' * 64)
-    setting_b = plugin_setting('02', 'b' * 64)
-    failure = {
-        'installation_uuid': setting_a.installation_uuid,
-        'error_code': 'dependency_prepare_failed',
-        'message': 'Plugin dependency installer exited with code 1',
-    }
-    connector = shared_connector(
-        [[binding_a, binding_b]],
-        {'workspace-a': [setting_a], 'workspace-b': [setting_b]},
-    )
-    connector.handler = runtime_handler(failed_installations=[failure])
-
-    await connector._prepare_connected_runtime()
-
-    desired = connector.handler.reconcile_plugin_installations.await_args.args[0]
-    assert {item.binding.installation_uuid for item in desired} == {
-        setting_a.installation_uuid,
-        setting_b.installation_uuid,
-    }
-    recorded_failures = connector._installation_failures
-    assert {
-        uuid: {key: value for key, value in record.items() if key != 'failed_at'}
-        for uuid, record in recorded_failures.items()
-    } == {setting_a.installation_uuid: failure}
-    assert str(recorded_failures[setting_a.installation_uuid]['failed_at']).endswith('Z')
-    assert set(connector._known_desired_states) == {
-        setting_a.installation_uuid,
-        setting_b.installation_uuid,
-    }
-    connector.ap.logger.error.assert_called_once_with(
-        'Plugin installation %s failed during reconcile [%s]: %s',
-        setting_a.installation_uuid,
-        'dependency_prepare_failed',
-        'Plugin dependency installer exited with code 1',
-    )
-
-
-@pytest.mark.asyncio
-async def test_missing_artifact_repair_adds_dependency_failure_and_continues():
-    package_a = b'package-a'
-    package_b = b'package-b'
-    binding = execution_binding('workspace-a')
-    setting_a = plugin_setting('01', hashlib.sha256(package_a).hexdigest())
-    setting_b = plugin_setting('02', hashlib.sha256(package_b).hexdigest())
-    connector = shared_connector(
-        [[binding]],
-        {'workspace-a': [setting_a, setting_b]},
-    )
-    connector.handler = runtime_handler(
-        missing_artifacts=[
-            setting_a.installation_uuid,
-            setting_b.installation_uuid,
-        ]
-    )
-    connector._load_artifact_package = AsyncMock(side_effect=[package_a, package_b])
-    connector.handler.apply_plugin_installation.side_effect = [
-        {
-            'installation_uuid': setting_a.installation_uuid,
-            'state': 'failed',
-            'error_code': 'dependency_prepare_failed',
-            'message': 'Plugin dependency installer exited with code 1',
-        },
-        {'installation_uuid': setting_b.installation_uuid, 'state': 'starting'},
-    ]
-
-    result = await connector.reconcile_projected_workspaces(
-        [
-            ExecutionContext(
-                instance_uuid='instance-a',
-                workspace_uuid='workspace-a',
-                placement_generation=1,
-            )
-        ]
-    )
-
-    assert connector.handler.apply_plugin_installation.await_count == 2
-    assert result['failed_installations'] == [
-        {
-            'installation_uuid': setting_a.installation_uuid,
-            'error_code': 'dependency_prepare_failed',
-            'message': 'Plugin dependency installer exited with code 1',
-        }
-    ]
-    assert setting_a.installation_uuid in connector._installation_failures
-    assert setting_b.installation_uuid not in connector._installation_failures
-
-
-@pytest.mark.asyncio
 async def test_marketplace_download_honors_migration_version_without_latest_lookup(monkeypatch):
     import langbot.pkg.plugin.connector as connector_module
 
@@ -1281,7 +1416,6 @@ async def test_rag_dispatch_reads_settings_once_and_rejects_subsequent_disable(q
 @pytest.mark.parametrize('change', ['disable', 'reconnect', 'interrupted_apply'])
 async def test_ready_retrieval_confirms_live_state_without_publishing_stale_bindings(plugin_db, change):
     from langbot.pkg.persistence.mgr import PersistenceManager
-    from langbot.pkg.plugin.handler import RuntimeConnectionHandler
 
     placement = execution_binding('workspace-a')
     context = ExecutionContext(**vars(placement))

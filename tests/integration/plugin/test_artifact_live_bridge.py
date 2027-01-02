@@ -27,7 +27,7 @@ from langbot_plugin.api.proxies.artifacts import ArtifactOperationError
 from langbot_plugin.entities.io.context import InstallationBinding
 from langbot_plugin.entities.io.errors import ActionCallError
 from tests.integration.storage.test_plugin_artifacts import plugin_context, OPERATIONS
-from tests.integration.storage.test_artifacts import artifact_replicas, replicas  # noqa: F401
+from tests.integration.storage.artifact_helpers import artifact_replicas, replicas  # noqa: F401
 from tests.integration.skill import test_persistent_skill_replicas as storage_tests
 
 pytestmark = [

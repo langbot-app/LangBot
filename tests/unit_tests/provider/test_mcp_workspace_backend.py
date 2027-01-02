@@ -197,3 +197,21 @@ async def test_scope_finalized_in_another_context_still_closes_its_sessions(monk
     await loop.create_task(scope.__aexit__(None, None, None), context=contextvars.Context())
 
     assert stopped == sessions
+
+
+def test_only_selected_sandbox_stdio_connections_need_workspace_resolution():
+    context = ExecutionContext(instance_uuid='instance', workspace_uuid='workspace', placement_generation=1)
+    ap = SimpleNamespace(
+        logger=Mock(), instance_config=SimpleNamespace(data={}), box_service=SimpleNamespace(enabled=True)
+    )
+    loader = MCPLoader(ap)
+    session = RuntimeMCPSession('server', {'uuid': 'id', 'mode': 'stdio'}, True, ap, context)
+    assert not loader.needs_task_sandbox(context, None)
+    loader._register_session(context, 'server', session)
+    assert loader.needs_task_sandbox(context, None)
+    assert not loader.needs_task_sandbox(context, [])
+    session.get_tools = Mock(return_value=[SimpleNamespace(name='lookup')])
+    assert loader.needs_task_sandbox(context, ['lookup'])
+    assert not loader.needs_task_sandbox(context, ['other'])
+    session._uses_box_stdio = Mock(return_value=False)
+    assert not loader.needs_task_sandbox(context, ['lookup'])

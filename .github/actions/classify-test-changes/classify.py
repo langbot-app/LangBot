@@ -245,13 +245,55 @@ def classify(paths):
             'scripts/build/stamp_build_revision.py',
         }:
             lanes |= {'compatibility', 'packaging', 'core_full', 'core', 'sdk', 'box', 'persistence'}
+        elif path == 'scripts/build/sign_runtime_harnesses.py':
+            lanes |= {'core', 'permissions', 'persistence', 'frontend', 'box'}
         elif under(path, 'src/langbot/', 'tests/'):
             lanes.add('core')
             if under(path, 'tests/daily/browser_', 'tests/daily/test_browser_journeys.py', 'src/langbot/pkg/provider/'):
                 lanes.add('frontend')
+
+            # Runtime discovery feeds the WebUI and run grants use the persistent ledger.
+            # The paired lbctl binary is opt-in, independent of the released CLI checks.
+            if under(
+                path,
+                'src/langbot/pkg/agent/runner/runtime_',
+                'src/langbot/pkg/entity/runtime_harness.py',
+                'src/langbot/pkg/api/application/runtime_operations.py',
+                'src/langbot/pkg/api/http/controller/runtime_assets.py',
+                'src/langbot/pkg/api/http/controller/groups/runtimes.py',
+                'src/langbot/pkg/api/http/service/runtime_device.py',
+                'src/langbot/pkg/api/http/service/runtime_pairing.py',
+                'src/langbot/pkg/agent/runner/runtime_access.py',
+                'src/langbot/pkg/entity/persistence/execution_runtime.py',
+                'src/langbot/pkg/persistence/alembic/versions/0082_runtime_pairing.py',
+                'tests/unit_tests/agent/test_runtime_operations.py',
+                'tests/integration/api/test_runtime_gateway.py',
+                'tests/e2e/test_lbctl_runtime.py',
+                'tests/e2e/test_lbctl_knowledge.py',
+                'tests/e2e/test_runtime_file_delivery.py',
+                'tests/e2e/test_agent_file_journey.py',
+                'tests/e2e/test_workflow_agent_recovery.py',
+                'tests/e2e/utils/workflow_acp_peer.py',
+                'tests/e2e/utils/workflow_recovery_crash.py',
+                'tests/e2e/utils/journey_storage.py',
+                'tools/verify_agent_journeys.py',
+                'src/langbot/pkg/workflow/delegation',
+                'src/langbot/pkg/workflow/checkpoint.py',
+                'src/langbot/pkg/persistence/alembic/versions/0083_workflow_delegation.py',
+                'src/langbot/pkg/api/application/workflow_operations.py',
+                'tests/e2e/test_runtime_turn_projection.py',
+                'tests/e2e/utils/commission_acp_peer.py',
+                'src/langbot/pkg/agent/runner/file_handoff.py',
+                'tests/e2e/utils/file_acp_peer.py',
+                'tests/e2e/utils/codex_order_app_server.py',
+                'tests/unit_tests/agent/test_harness_release.py',
+            ):
+                lanes |= {'permissions', 'persistence', 'frontend', 'box'}
             if path in {
                 'src/langbot/pkg/command/runner_sessions.py',
                 'src/langbot/pkg/agent/runner/session_controls.py',
+                'tests/e2e/test_runner_public_files.py',
+                'tests/e2e/utils/public_file_runner.py',
             }:
                 lanes |= {'sdk', 'plugins', 'plugin_identity'}
             if under(
@@ -294,9 +336,14 @@ def classify(paths):
                 'src/langbot/pkg/schedule/schemas.py',
                 'tests/integration/storage/test_task_',
                 'src/langbot/pkg/agent/runner/input_spool.py',
+                'src/langbot/pkg/agent/runner/errors.py',
                 'src/langbot/pkg/agent/runner/output_files.py',
+                'src/langbot/pkg/agent/runner/platform_tools.py',
+                'src/langbot/pkg/plugin/handler.py',
                 'src/langbot/pkg/plugin/dashboard_media.py',
                 'src/langbot/pkg/plugin/input_attachment_actions.py',
+                'src/langbot/pkg/plugin/output_file_actions.py',
+                'src/langbot/pkg/agent/runner/run_context.py',
                 'src/langbot/pkg/platform/adapters/websocket/',
                 'src/langbot/pkg/box/agent_retention.py',
                 'src/langbot/pkg/box/checkpoint',

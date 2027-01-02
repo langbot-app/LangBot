@@ -57,7 +57,6 @@ def _make_runtime_model() -> model_requester.RuntimeLLMModel:
         model_entity=SimpleNamespace(
             name='gpt-4.1',
             extra_args={'temperature': 0.2},
-            abilities=[],
         ),
         provider=provider,
     )
@@ -287,9 +286,8 @@ def gemini_chat():
 
 
 @pytest.mark.asyncio
-async def test_web_capabilities_do_not_opt_in_to_network_access(gemini_chat):
+async def test_web_options_are_off_by_default(gemini_chat):
     req, model = gemini_chat
-    model.model_entity.abilities = ['web_search', 'url_context']
     args = await req._build_completion_args(model, [])
     assert 'tools' not in args and 'web_search_options' not in args
     args = await req._build_completion_args(model, [], funcs=[Mock()])
@@ -299,9 +297,14 @@ async def test_web_capabilities_do_not_opt_in_to_network_access(gemini_chat):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('stream', [False, True])
-@pytest.mark.parametrize('search, url', [(True, False), (False, True), (True, True)])
-async def test_web_options_reach_litellm_and_gemini(gemini_chat, stream, search, url):
+@pytest.mark.parametrize(
+    'search, url, functions', [(True, False, False), (False, True, False), (True, True, False), (True, False, True)]
+)
+async def test_web_options_reach_litellm_and_gemini(gemini_chat, stream, search, url, functions):
     req, model = gemini_chat
+    funcs = [Mock()] if functions else None
+    if functions:
+        model.model_entity.name = 'gemini-3-flash-preview'
     if search:
         model.model_entity.extra_args['web_search_options'] = {}
     if url:
@@ -332,17 +335,18 @@ async def test_web_options_reach_litellm_and_gemini(gemini_chat, stream, search,
         extra = {'client': _LeasedHTTPHandler(client, 10)}
         with patch('litellm.main._get_encoding'):
             if stream:
-                results = [chunk async for chunk in req.invoke_llm_stream(None, model, messages, extra_args=extra)]
+                results = [chunk async for chunk in req.invoke_llm_stream(None, model, messages, funcs, extra)]
             else:
-                result, _ = await req.invoke_llm(None, model, messages, extra_args=extra)
+                result, _ = await req.invoke_llm(None, model, messages, funcs, extra)
                 results = [result]
 
     assert len(requests) == 1
     operation = 'streamGenerateContent' if stream else 'generateContent'
-    assert requests[0].url.path == f'/v1beta/models/gemini-2.5-pro:{operation}'
+    assert requests[0].url.path == f'/v1beta/models/{model.model_entity.name}:{operation}'
     body = json.loads(requests[0].content)
     assert any('googleSearch' in tool or 'google_search' in tool for tool in body['tools']) is search
     assert any('urlContext' in tool or 'url_context' in tool for tool in body['tools']) is url
+    assert any('functionDeclarations' in tool or 'function_declarations' in tool for tool in body['tools']) is functions
     assert 'web_search_options' not in body.get('generationConfig', {})
     assert ''.join(result.content or '' for result in results) == 'Done'
 
@@ -372,6 +376,10 @@ async def test_web_options_report_conflict_with_function_tools(gemini_chat, opti
 async def test_web_search_respects_explicit_function_tools_and_provider_support(gemini_chat):
     req, model = gemini_chat
     options = {'web_search_options': {}, 'tools': req.ap.tool_mgr.generate_tools_for_openai.return_value}
+    with pytest.raises(errors.RequesterError, match='function tools'):
+        await req._build_completion_args(model, [], extra_args=options)
+    req.requester_cfg.pop('custom_llm_provider')
+    model.model_entity.name = 'gemini/gemini-2.5-pro'
     with pytest.raises(errors.RequesterError, match='function tools'):
         await req._build_completion_args(model, [], extra_args=options)
     req.requester_cfg['custom_llm_provider'] = 'openai'

@@ -20,7 +20,7 @@ from langbot.pkg.entity.persistence.skill import SkillVersion
 from langbot.pkg.storage.artifacts import ArtifactError
 from tests.integration.skill.test_persistent_skill_replicas import _data, _zip_package, _NAME, _GUIDE
 from tests.integration.storage.test_artifact_run_outputs import _start_run, _end_run
-from tests.integration.storage.test_artifacts import (
+from tests.integration.storage.artifact_helpers import (
     artifact_replicas,  # noqa: F401
     persistence_case,  # noqa: F401
     replicas,  # noqa: F401
@@ -229,7 +229,7 @@ async def test_skill_artifact_version_fk_blocks_delete_until_collected(artifact_
 
 
 async def test_run_skill_live_lease_protects_expired_reference(artifact_replicas):
-    from tests.integration.storage.test_artifacts import _expire
+    from tests.integration.storage.artifact_helpers import _expire
 
     case = artifact_replicas
     revision = await _install(case)

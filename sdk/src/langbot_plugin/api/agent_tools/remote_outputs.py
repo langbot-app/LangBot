@@ -19,6 +19,7 @@ from langbot_plugin.api.entities.builtin.runner.input import (
 
 from langbot_plugin.api.agent_tools.output_delivery import (
     MAX_FILE_BYTES,
+    OutputSource,
     RunOutputDelivery,
 )
 
@@ -129,14 +130,32 @@ async def read_output_bytes(response: httpx.Response) -> bytes:
     return bytes(content)
 
 
-class RemoteOutputs(RunOutputDelivery):
+class RemoteOutputs(OutputSource):
     def __init__(self, ctx):
         super().__init__()
         self.ctx = ctx
+        self.publication_names: frozenset[str] = frozenset()
 
     @classmethod
-    def for_run(cls, ctx, *, enabled=True):
-        return cls(ctx) if enabled and cls.available(ctx) else None
+    def for_run(cls, ctx, *, enabled=True, publication_names=()):
+        """Keep chat delivery unchanged. Private runs require explicitly selected names."""
+        if not enabled:
+            return None
+        if RunOutputDelivery.available(ctx):
+            return cls(ctx)
+        if not publication_names or not RunOutputDelivery.private_publication(ctx):
+            return None
+        if isinstance(publication_names, str):
+            raise ValueError("Expected a collection of output names")
+        names = frozenset(publication_names)
+        if not names or not all(
+            isinstance(name, str) and name.strip() for name in names
+        ):
+            raise ValueError("Expected non-empty output names")
+        result = cls(ctx)
+        result._delivery.publish = True
+        result.publication_names = names
+        return result
 
     async def add(
         self, filename: str, content: bytes, *, mime_type: str, source_id: str
@@ -144,8 +163,16 @@ class RemoteOutputs(RunOutputDelivery):
         """Add bytes from a structured output record, identified by its upstream ID in this run."""
         if not isinstance(source_id, str) or not source_id.strip():
             raise ValueError("A stable upstream output ID is required")
-        async with self.lock:
-            return await self._register_bytes(
+        async with self._delivery.lock:
+            if self.publish:
+                if filename not in self.publication_names:
+                    raise ValueError("Output not selected for publication")
+                if any(
+                    item.name == filename and key != "remote:" + source_id
+                    for key, item in self.registered.items()
+                ):
+                    raise ValueError("Ambiguous output filename")
+            return await self._delivery._register_bytes(
                 self.ctx.api,
                 self.ctx.run_id,
                 "remote:" + source_id,

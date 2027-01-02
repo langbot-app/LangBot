@@ -13,7 +13,7 @@ from langbot.pkg.persistence.repositories.schedule import SchedulerRepository
 from langbot.pkg.platform.schedule_conversation import ConversationScheduledExecutor
 from langbot.pkg.schedule.clock import FakeClock
 from langbot.pkg.schedule.engine import SchedulerEngine
-from tests.unit_tests.agent import test_orchestrator_integration as fixtures
+from tests.unit_tests.agent import orchestrator_helpers as fixtures
 from tests.unit_tests.schedule.test_conversation_schedule import AGENT, action, make_ap, route
 
 

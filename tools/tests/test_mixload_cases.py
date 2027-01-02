@@ -47,7 +47,7 @@ class MixloadCaseTests(unittest.TestCase):
         runner_id = pipeline['runner']['id']
         assert runner_id == 'plugin:langbot-team/LocalAgent/default'
         assert pipeline['runner_config'][runner_id]['model']['primary'] == '${media_model}'
-        assert 'vision' in resources['media_model']['abilities']
+        assert 'abilities' not in resources['media_model']
         assert resources['media_model']['name'] == CASE_MODELS['media_chat']
         assert CASE_WIRE_STREAMS['media_chat'] == CASE_WIRE_STREAMS['chat'] == 'mock'
         assert resources['media_model']['provider_uuid'] == resources['chat_model']['provider_uuid']

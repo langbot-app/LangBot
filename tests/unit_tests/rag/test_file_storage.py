@@ -1,561 +1,379 @@
-"""Unit tests for RuntimeKnowledgeBase file storage behavior."""
+"""File admission, ingestion and cleanup through the real task manager and scoped storage."""
 
-from __future__ import annotations
-
-import contextvars
+import asyncio
+from dataclasses import replace
 import io
+import logging
 import random
-import uuid
-import zipfile
-from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+import zipfile
 
 import pytest
-import sqlalchemy
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from langbot.pkg.api.http.context import ExecutionContext
-from langbot.pkg.core.taskmgr import TaskCapacityError
+from langbot.pkg.core.taskmgr import AsyncTaskManager, TaskCapacityError
 from langbot.pkg.entity.persistence.rag import File, KnowledgeBase
+from langbot.pkg.persistence.mgr import PersistenceManager, PersistenceMode
 from langbot.pkg.rag.knowledge.kbmgr import RuntimeKnowledgeBase
-from langbot.pkg.persistence.mgr import PersistenceManager
 from langbot.pkg.storage.mgr import StorageMgr
 from langbot.pkg.storage.providers import localstorage
 from langbot.pkg.workspace.errors import WorkspaceNotFoundError
+from tests.utils.knowledge_service import CONTEXT, ENGINE
+
+pytestmark = pytest.mark.asyncio
 
 
-WORKSPACE_A = '00000000-0000-0000-0000-00000000000a'
-CONTEXT = ExecutionContext(
-    instance_uuid='instance-a',
-    workspace_uuid=WORKSPACE_A,
-    placement_generation=2,
-)
+class Engine:
+    """Observe the bytes and identity delivered to the plugin, including partially accepted archives."""
+
+    def __init__(self, root):
+        self.root = root
+        self.documents = {}
+        self.deleted = []
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+        self.release.set()
+        self.outcome = 'completed'
+
+    async def require_workspace_context(self, context):
+        assert context == CONTEXT
+        return context
+
+    async def call_rag_ingest(self, plugin, request):
+        assert plugin == ENGINE and request['knowledge_base_id'] == 'library'
+        file = request['file_object']
+        name = file['storage_path']
+        body = (self.root / name).read_bytes()
+        assert file['metadata']['file_size'] == len(body)
+        self.documents[name] = body
+        self.started.set()
+        await self.release.wait()
+        if self.outcome == 'offline':
+            raise TimeoutError('engine unavailable')
+        return {'document_id': ' engine-id ', 'status': self.outcome, 'error_message': 'parser rejected'}
+
+    async def call_rag_delete_document(self, plugin, document_id, kb_id):
+        self.deleted.append((plugin, document_id, kb_id))
+        if self.outcome == 'offline':
+            raise TimeoutError('engine unavailable')
+        return True
+
+    def retained(self):
+        return {p.relative_to(self.root).as_posix() for p in self.root.rglob('*') if p.is_file()}
 
 
-def _upload_key(logical_key: str, *, context: ExecutionContext = CONTEXT) -> str:
-    return StorageMgr.scoped_object_key(
-        context,
-        owner_type='upload_document',
-        owner='account:test',
-        key=logical_key,
+@pytest.fixture
+async def kb(tmp_path, monkeypatch):
+    async def binding(workspace_uuid, *, expected_generation):
+        assert workspace_uuid == CONTEXT.workspace_uuid and expected_generation == CONTEXT.placement_generation
+        return CONTEXT
+
+    root = tmp_path / 'uploads'
+    monkeypatch.setattr(localstorage, 'LOCAL_STORAGE_PATH', str(root))
+    app = SimpleNamespace(
+        logger=logging.getLogger(__name__),
+        event_loop=asyncio.get_running_loop(),
+        workspace_service=SimpleNamespace(get_execution_binding=binding),
+        instance_config=SimpleNamespace(data={}),
+        plugin_connector=Engine(root),
+    )
+    app.task_mgr = AsyncTaskManager(app)
+    app.storage_mgr = StorageMgr(app)
+    app.storage_mgr.storage_provider = localstorage.LocalStorageProvider(app)
+    db = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "library.db"}')
+    app.persistence_mgr = PersistenceManager(app)
+    app.persistence_mgr.db = SimpleNamespace(get_engine=lambda: db)
+    library = KnowledgeBase(uuid='library', workspace_uuid=CONTEXT.workspace_uuid, knowledge_engine_plugin_id=ENGINE)
+    try:
+        async with db.begin() as conn:
+            for model in (KnowledgeBase, File):
+                await conn.run_sync(model.__table__.create)
+        await app.persistence_mgr.execute_async(
+            sa.insert(KnowledgeBase).values(
+                uuid=library.uuid, workspace_uuid=CONTEXT.workspace_uuid, knowledge_engine_plugin_id=ENGINE
+            )
+        )
+        yield RuntimeKnowledgeBase(app, library, CONTEXT)
+    finally:
+        app.plugin_connector.release.set()
+        await app.task_mgr.wait_all()
+        await db.dispose()
+
+
+async def upload(kb, body, name='input.zip'):
+    return await kb.ap.storage_mgr.save_scoped(
+        CONTEXT, owner_type='upload_document', owner='editor', key=name, value=body
     )
 
 
-def _make_zip_bytes(entries: dict[str, bytes], *, compression: int = zipfile.ZIP_STORED) -> bytes:
+async def files(kb):
+    async with kb.ap.persistence_mgr.get_db_engine().connect() as conn:
+        return (await conn.execute(sa.select(File))).all()
+
+
+def archive(entries, compressed=False):
     buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, 'w', compression=compression) as zf:
+    with zipfile.ZipFile(
+        buffer,
+        'w',
+        compression=zipfile.ZIP_DEFLATED if compressed else zipfile.ZIP_STORED,
+        compresslevel=1 if compressed else None,
+    ) as zf:
         for name, content in entries.items():
             zf.writestr(name, content)
         zf.mkdir('emptydir')
     return buffer.getvalue()
 
 
-def _make_app() -> Mock:
-    app = Mock()
-    app.logger = Mock()
-    app.task_mgr = Mock()
-    storage_mgr = StorageMgr(app)
-    storage_mgr.storage_provider = Mock()
-    storage_mgr.storage_provider.exists = AsyncMock(return_value=True)
-    storage_mgr.storage_provider.load = AsyncMock()
-    storage_mgr.storage_provider.load_bounded = AsyncMock()
-    storage_mgr.storage_provider.save = AsyncMock()
-    storage_mgr.storage_provider.size = AsyncMock(return_value=123)
-    storage_mgr.storage_provider.delete = AsyncMock()
-    app.storage_mgr = storage_mgr
-    app.persistence_mgr = Mock()
-    app.persistence_mgr.execute_async = AsyncMock(return_value=SimpleNamespace(rowcount=1))
-
-    @asynccontextmanager
-    async def tenant_uow(workspace_uuid):
-        assert workspace_uuid == WORKSPACE_A
-        yield SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: False)))
-
-    app.persistence_mgr.tenant_uow = tenant_uow
-
-    app.plugin_connector = Mock()
-    app.plugin_connector.require_workspace_context = AsyncMock(side_effect=lambda context: context)
-    app.workspace_service = SimpleNamespace(
-        get_execution_binding=AsyncMock(
-            return_value=SimpleNamespace(
-                instance_uuid=CONTEXT.instance_uuid,
-                workspace_uuid=CONTEXT.workspace_uuid,
-                placement_generation=CONTEXT.placement_generation,
-            )
-        )
+@pytest.mark.parametrize('outcome', ['completed', 'failed', 'offline'])
+async def test_tracking_and_recovery_follow_the_confirmed_engine_outcome(kb, outcome):
+    plugin = kb.ap.plugin_connector
+    plugin.outcome = outcome
+    plugin.release.clear()
+    manager = kb.ap.task_mgr
+    key = await upload(kb, b'guide', 'guide.pdf')
+    task_id = await kb.store_file(CONTEXT, key)
+    task = manager.get_task_by_id(
+        task_id, workspace_uuid=CONTEXT.workspace_uuid, placement_generation=CONTEXT.placement_generation
     )
-    return app
+    assert task is not None and task.kind == 'knowledge-operation' and task.task_type == 'user'
+    assert key in task.label and key in task.name
+    await asyncio.wait_for(plugin.started.wait(), 5)
+    (pending,) = await files(kb)
+    assert pending.status == 'processing' and pending.file_name == key
+    assert task.to_public_dict()['status'] == 'running'
+    assert plugin.documents == {key: b'guide'} and plugin.retained() == {key}
 
-
-def _make_kb(plugin_id: str | None = 'author/engine') -> RuntimeKnowledgeBase:
-    kb_entity = Mock()
-    kb_entity.uuid = 'test-kb-uuid'
-    kb_entity.workspace_uuid = WORKSPACE_A
-    kb_entity.collection_id = 'test-collection'
-    kb_entity.creation_settings = {}
-    kb_entity.knowledge_engine_plugin_id = plugin_id
-    return RuntimeKnowledgeBase(_make_app(), kb_entity, CONTEXT)
-
-
-class TestStoreFile:
-    @pytest.mark.asyncio
-    async def test_store_file_creates_pending_record_and_user_task(self):
-        kb = _make_kb()
-
-        def create_user_task(coro, **kwargs):
-            coro.close()
-            return SimpleNamespace(id=17, kwargs=kwargs, task=Mock())
-
-        kb.ap.task_mgr.create_user_task = Mock(side_effect=create_user_task)
-
-        object_key = _upload_key('documents/test.pdf')
-        task_id = await kb.store_file(CONTEXT, object_key)
-
-        assert task_id == 17
-        kb.ap.storage_mgr.storage_provider.exists.assert_awaited_once_with(object_key)
-        kb.ap.persistence_mgr.execute_async.assert_awaited_once()
-        call_kwargs = kb.ap.task_mgr.create_user_task.call_args.kwargs
-        assert call_kwargs['kind'] == 'knowledge-operation'
-        assert call_kwargs['name'] == f'knowledge-store-file-{object_key}'
-        assert call_kwargs['label'] == f'Store file {object_key}'
-
-    @pytest.mark.asyncio
-    async def test_store_file_raises_when_source_file_missing(self):
-        kb = _make_kb()
-        kb.ap.storage_mgr.storage_provider.exists = AsyncMock(return_value=False)
-
-        object_key = _upload_key('missing.pdf')
-        with pytest.raises(WorkspaceNotFoundError, match='Upload not found'):
-            await kb.store_file(CONTEXT, object_key)
-
-        kb.ap.persistence_mgr.execute_async.assert_not_awaited()
-        kb.ap.task_mgr.create_user_task.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_store_file_rejects_cross_workspace_upload_key(self):
-        kb = _make_kb()
-        other_context = ExecutionContext(
-            instance_uuid=CONTEXT.instance_uuid,
-            workspace_uuid='00000000-0000-0000-0000-00000000000b',
-            placement_generation=CONTEXT.placement_generation,
-        )
-
-        with pytest.raises(WorkspaceNotFoundError, match='Upload not found'):
-            await kb.store_file(CONTEXT, _upload_key('stolen.pdf', context=other_context))
-
-        kb.ap.storage_mgr.storage_provider.exists.assert_not_awaited()
-        kb.ap.persistence_mgr.execute_async.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_store_file_rejects_stale_generation_and_wrong_owner_type(self):
-        kb = _make_kb()
-        stale_context = ExecutionContext(
-            instance_uuid=CONTEXT.instance_uuid,
-            workspace_uuid=CONTEXT.workspace_uuid,
-            placement_generation=CONTEXT.placement_generation + 1,
-        )
-        plugin_key = StorageMgr.scoped_object_key(
-            CONTEXT,
-            owner_type='plugin_config',
-            owner='plugin:test',
-            key='config.pdf',
-        )
-
-        for object_key in (_upload_key('stale.pdf', context=stale_context), plugin_key, 'raw.pdf'):
-            with pytest.raises(WorkspaceNotFoundError, match='Upload not found'):
-                await kb.store_file(CONTEXT, object_key)
-
-        kb.ap.storage_mgr.storage_provider.exists.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_store_file_rolls_back_pending_record_when_task_capacity_is_exhausted(self):
-        kb = _make_kb()
-        object_key = _upload_key('queued.pdf')
-
-        def reject(coro, **_kwargs):
-            coro.close()
-            raise TaskCapacityError('capacity')
-
-        kb.ap.task_mgr.create_user_task.side_effect = reject
-
-        with pytest.raises(TaskCapacityError, match='capacity'):
-            await kb.store_file(CONTEXT, object_key)
-
-        statements = [str(call.args[0]) for call in kb.ap.persistence_mgr.execute_async.await_args_list]
-        assert any(statement.startswith('INSERT') for statement in statements)
-        assert any(statement.startswith('DELETE') for statement in statements)
-
-
-class TestStoreZipFile:
-    @pytest.mark.asyncio
-    async def test_store_zip_file_extracts_supported_files_and_skips_noise(self):
-        kb = _make_kb()
-        kb.ap.storage_mgr.storage_provider.load_bounded = AsyncMock(
-            return_value=_make_zip_bytes(
-                {
-                    'doc1.pdf': b'pdf',
-                    'doc2.txt': b'text',
-                    'subdir/doc3.md': b'markdown',
-                    'page.html': b'html',
-                    'image.png': b'png',
-                    '.hidden': b'hidden',
-                    '__MACOSX/doc1.pdf': b'metadata',
-                }
-            )
-        )
-        kb.store_file = AsyncMock(side_effect=[17, 18, 19, 20])
-
-        zip_key = _upload_key('archive.zip')
-        task_id = await kb._store_zip_file(CONTEXT, zip_key)
-
-        assert task_id == 17
-        assert kb.ap.storage_mgr.storage_provider.save.await_count == 4
-        saved_names = [call.args[0] for call in kb.ap.storage_mgr.storage_provider.save.await_args_list]
-        assert {name.rsplit('.', 1)[-1] for name in saved_names} == {'pdf', 'txt', 'md', 'html'}
-        for name in saved_names:
-            StorageMgr.require_scoped_object_key(
-                CONTEXT,
-                name,
-                expected_owner_type='upload_document',
-            )
-        forwarded_keys = [call.args[1] for call in kb.store_file.await_args_list]
-        assert forwarded_keys == saved_names
-        kb.ap.storage_mgr.storage_provider.delete.assert_awaited_once_with(zip_key)
-
-    @pytest.mark.asyncio
-    async def test_store_zip_file_raises_when_no_supported_files(self):
-        kb = _make_kb()
-        kb.ap.storage_mgr.storage_provider.load_bounded = AsyncMock(
-            return_value=_make_zip_bytes({'image.png': b'png', 'video.mp4': b'video'})
-        )
-        kb.store_file = AsyncMock()
-
-        with pytest.raises(Exception, match='No supported files found'):
-            await kb._store_zip_file(CONTEXT, _upload_key('archive.zip'))
-
-        kb.store_file.assert_not_awaited()
-        kb.ap.storage_mgr.storage_provider.delete.assert_awaited_once_with(_upload_key('archive.zip'))
-
-    @pytest.mark.asyncio
-    async def test_store_zip_file_rejects_too_many_documents_before_extracting(self):
-        kb = _make_kb()
-        kb.ap.storage_mgr.storage_provider.load_bounded = AsyncMock(
-            return_value=_make_zip_bytes({f'doc-{index}.txt': b'text' for index in range(9)})
-        )
-        kb.store_file = AsyncMock()
-
-        with pytest.raises(ValueError, match='too many supported documents'):
-            await kb._store_zip_file(CONTEXT, _upload_key('archive.zip'))
-
-        kb.store_file.assert_not_awaited()
-        kb.ap.storage_mgr.storage_provider.save.assert_not_awaited()
-        kb.ap.storage_mgr.storage_provider.delete.assert_awaited_once_with(_upload_key('archive.zip'))
-
-    @pytest.mark.asyncio
-    async def test_store_zip_file_rejects_extreme_compression_ratio_before_extracting(self):
-        kb = _make_kb()
-        kb.ap.storage_mgr.storage_provider.load_bounded = AsyncMock(
-            return_value=_make_zip_bytes(
-                {'bomb.txt': b'A' * (1024 * 1024)},
-                compression=zipfile.ZIP_DEFLATED,
-            )
-        )
-        kb.store_file = AsyncMock()
-
-        with pytest.raises(ValueError, match='compression-ratio limit'):
-            await kb._store_zip_file(CONTEXT, _upload_key('archive.zip'))
-
-        kb.store_file.assert_not_awaited()
-        kb.ap.storage_mgr.storage_provider.save.assert_not_awaited()
-        kb.ap.storage_mgr.storage_provider.delete.assert_awaited_once_with(_upload_key('archive.zip'))
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        ('sizes', 'error'),
-        [
-            ([10 * 1024**2] * 4 + [0] * 4, None),
-            ([1, 10 * 1024**2 + 1], 'ZIP document exceeds the file size limit: doc-1.txt'),
-            ([10 * 1024**2] * 4 + [1], 'ZIP documents exceed the uncompressed size limit'),
-        ],
-        ids=['inclusive-file-total-and-count', 'member-one-byte-over', 'total-one-byte-over'],
-    )
-    async def test_document_limits_validate_the_whole_directory_before_saving(self, sizes, error):
-        kb = _make_kb()
-        # A gap longer than the DEFLATE window keeps this fixture below the ratio limit.
-        block = random.Random(0).randbytes(2048) + bytes(65536)
-        entries = {}
-        for index, size in enumerate(sizes):
-            block_with_tag = bytes([index]) + block
-            entries[f'doc-{index}.txt'] = (block_with_tag * (size // len(block_with_tag) + 1))[:size]
-
-        provider = kb.ap.storage_mgr.storage_provider
-        provider.load_bounded.return_value = _make_zip_bytes(entries, compression=zipfile.ZIP_DEFLATED)
-        kb._schedule_file = AsyncMock(side_effect=range(17, 25))
-        key = _upload_key('archive.zip')
-
-        if error:
-            with pytest.raises(ValueError) as caught:
-                await kb.store_file(CONTEXT, key)
-            assert str(caught.value) == error
-            provider.save.assert_not_awaited()
-            kb._schedule_file.assert_not_awaited()
-        else:
-            assert await kb.store_file(CONTEXT, key) == 17
-            saves = [call.args for call in provider.save.await_args_list]
-            assert [value for _, value in saves] == list(entries.values())
-            assert len({key for key, _ in saves}) == 8
-            scheduled = [call.args for call in kb._schedule_file.await_args_list]
-            expected = [(CONTEXT, saved_key) for saved_key, _ in saves]
-            assert [(ctx, row['file_name']) for ctx, row, _ in scheduled] == expected
-        provider.delete.assert_awaited_once_with(key)
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize('count', [1024, 1025])
-    async def test_zip_entry_limit_counts_unsupported_entries_and_directories(self, count):
-        kb = _make_kb()
-        entries = {'note.txt': b'hello', **{f'{index}.png': b'' for index in range(count - 2)}}
-        provider = kb.ap.storage_mgr.storage_provider
-        provider.load_bounded.return_value = _make_zip_bytes(entries)  # Includes one directory.
-        kb._schedule_file = AsyncMock(return_value=23)
-        key = _upload_key('archive.zip')
-
-        if count == 1024:
-            assert await kb.store_file(CONTEXT, key) == 23
-            assert [call.args[1] for call in provider.save.await_args_list] == [b'hello']
-        else:
-            with pytest.raises(ValueError, match='^ZIP archive contains too many entries$'):
-                await kb.store_file(CONTEXT, key)
-            provider.save.assert_not_awaited()
-            kb._schedule_file.assert_not_awaited()
-        provider.delete.assert_awaited_once_with(key)
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        ('archive', 'exception', 'message'),
-        [
-            (b'', zipfile.BadZipFile, 'File is not a zip file'),
-            (_make_zip_bytes({'note.txt': b'x'})[:-22], zipfile.BadZipFile, 'File is not a zip file'),
-            (_make_zip_bytes({}), Exception, 'No supported files found in ZIP archive'),
-            (_make_zip_bytes({'x.txt': b'x'}).replace(b'x.txt', b'\xff.txt'), UnicodeDecodeError, 'utf-8'),
-        ],
-        ids=['empty-upload', 'truncated-directory', 'empty-directory', 'invalid-utf8-name'],
-    )
-    async def test_invalid_archive_is_removed_without_publishing_members(self, archive, exception, message):
-        kb = _make_kb()
-        provider = kb.ap.storage_mgr.storage_provider
-        provider.load_bounded.return_value = archive
-        key = _upload_key('archive.zip')
-        with pytest.raises(exception, match=message):
-            await kb.store_file(CONTEXT, key)
-
-        provider.delete.assert_awaited_once_with(key)
-        provider.save.assert_not_awaited()
-        kb.ap.persistence_mgr.execute_async.assert_not_awaited()
-        kb.ap.task_mgr.create_user_task.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_unflagged_utf8_names_and_nontext_bytes_survive_a_corrupt_sibling(self, monkeypatch):
-        kb = _make_kb()
-        monkeypatch.setattr(uuid, 'uuid4', lambda: uuid.UUID(int=0))
-        provider = kb.ap.storage_mgr.storage_provider
-        payload = b'\xff\xfe\x00\x80\r\n'
-        archive = _make_zip_bytes(
-            {
-                'bad.txt': b'bad checksum',
-                'subdir/aa.MD': payload,
-                'nested\\empty.TXT': b'',
-                'nested\\.hidden\\ignored.md': b'hidden',
-            }
-        )
-        # Both header names have the same byte length and the UTF-8 flag is clear.
-        archive = archive.replace(b'aa.MD', 'é.MD'.encode()).replace(b'bad checksum', b'CRC mismatch')
-        provider.load_bounded.return_value = archive
-        kb._schedule_file = AsyncMock(side_effect=[71, 72])
-
-        key = _upload_key('archive.zip')
-        assert await kb.store_file(CONTEXT, key) == 71
-
-        expected = [('subdir_é_00000000.MD', payload), ('nested_empty_00000000.TXT', b'')]
-        owner = f'knowledge-base:{kb.get_uuid()}'
-        assert [call.args for call in provider.save.await_args_list] == [
-            (StorageMgr.scoped_object_key(CONTEXT, owner_type='upload_document', owner=owner, key=name), value)
-            for name, value in expected
-        ]
-        provider.delete.assert_awaited_once_with(key)
-
-
-@pytest.fixture
-def local_kb(tmp_path, monkeypatch):
-    kb = _make_kb()
-    monkeypatch.setattr(localstorage, 'LOCAL_STORAGE_PATH', str(tmp_path))
-    kb.ap.storage_mgr.storage_provider = localstorage.LocalStorageProvider(kb.ap)
-    return kb
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('excess', [0, 1])
-async def test_zip_archive_read_limit_is_inclusive(local_kb, tmp_path, excess):
-    kb = local_kb
-    archive = _make_zip_bytes({'note.txt': b'payload'})
-    limit = len(archive) - excess
-    kb.ap.instance_config.data = {'storage': {'max_object_read_bytes': limit}}
-    key = _upload_key('input.zip')
-    await kb.ap.storage_mgr.storage_provider.save(key, archive)
-    kb._schedule_file = AsyncMock(return_value=27)
-
-    if excess:
-        with pytest.raises(ValueError, match=f'^Storage object exceeds the {limit}-byte read limit$'):
-            await kb.store_file(CONTEXT, key)
-        kb._schedule_file.assert_not_awaited()
-        files = {p.relative_to(tmp_path).as_posix(): p.read_bytes() for p in tmp_path.rglob('*') if p.is_file()}
-        assert files == {key: archive}
+    plugin.release.set()
+    await manager.wait_all()
+    (stored,) = await files(kb)
+    assert stored.uuid == pending.uuid and stored.kb_id == kb.get_uuid()
+    if outcome == 'offline':
+        assert isinstance(task.assume_exception(), TimeoutError)
+        assert stored.status == 'interrupted' and stored.engine_document_id is None
+        assert plugin.retained() == {key}
+        return
+    assert stored.status == outcome and stored.engine_document_id == ' engine-id '
+    assert not plugin.retained()
+    if outcome == 'failed':
+        assert str(task.assume_exception()) == 'parser rejected'
     else:
-        assert await kb.store_file(CONTEXT, key) == 27
-        assert [p.read_bytes() for p in tmp_path.rglob('*') if p.is_file()] == [b'payload']
+        assert task.to_public_dict()['status'] == 'succeeded'
+
+    plugin.outcome = 'offline'
+    with pytest.raises(RuntimeError, match='did not confirm'):
+        await kb.delete_file(CONTEXT, stored.uuid)
+    assert await files(kb) == [stored]
+    plugin.outcome = 'completed'
+    await kb.delete_file(CONTEXT, stored.uuid)
+    assert plugin.deleted == [(ENGINE, ' engine-id ', kb.get_uuid())] * 2
+    assert not await files(kb)
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize('capacity_error', [False, True], ids=['continue', 'stop-at-capacity'])
-async def test_mid_import_rejection_removes_only_the_unadmitted_file_and_row(local_kb, tmp_path, capacity_error):
-    kb = local_kb
-    engine = create_async_engine('sqlite+aiosqlite://')
-    kb.ap.persistence_mgr = PersistenceManager(kb.ap)
-    kb.ap.persistence_mgr.db = SimpleNamespace(get_engine=lambda: engine)
-    key = _upload_key('input.zip')
-    archive = _make_zip_bytes({'first.md': b'first', 'rejected.pdf': b'rejected', 'last.txt': b'last'})
-    await kb.ap.storage_mgr.storage_provider.save(key, archive)
+async def test_cloud_worker_opens_a_fresh_workspace_transaction_before_reading(kb):
+    app = kb.ap
+    db = app.persistence_mgr
+    db.mode = PersistenceMode.CLOUD_RUNTIME
+    parent = asyncio.current_task()
+    worker_reads = []
 
-    def admit(coro, *, name, **kwargs):
-        coro.close()
-        if name.endswith('.pdf'):
-            if capacity_error:
-                raise TaskCapacityError('queue full')
-            raise RuntimeError('task rejected')
-        return SimpleNamespace(id=17 if name.endswith('.md') else 19, task=Mock())
+    async def binding(workspace_uuid, *, expected_generation):
+        if asyncio.current_task() is not parent and not worker_reads:
+            result = await db.execute_async(
+                sa.select(KnowledgeBase.uuid).where(KnowledgeBase.workspace_uuid == workspace_uuid)
+            )
+            worker_reads.append(result.scalar_one())
+        return CONTEXT
 
-    kb.ap.task_mgr.create_user_task.side_effect = admit
-    try:
-        async with engine.begin() as conn:
-            await conn.run_sync(KnowledgeBase.__table__.create)
-            await conn.run_sync(File.__table__.create)
-            await conn.execute(sqlalchemy.insert(KnowledgeBase).values(uuid=kb.get_uuid(), workspace_uuid=WORKSPACE_A))
-
-        if capacity_error:
-            with pytest.raises(TaskCapacityError, match='^queue full$'):
-                await kb.store_file(CONTEXT, key)
-            expected = {'md': b'first'}
-        else:
-            assert await kb.store_file(CONTEXT, key) == 17
-            expected = {'md': b'first', 'txt': b'last'}
-
-        async with engine.connect() as conn:
-            rows = (await conn.execute(sqlalchemy.select(File.__table__))).all()
-        files = {p.relative_to(tmp_path).as_posix(): p.read_bytes() for p in tmp_path.rglob('*') if p.is_file()}
-        assert files == {row.file_name: expected[row.extension] for row in rows}
-        assert sorted((row.extension, row.status, row.workspace_uuid, row.kb_id) for row in rows) == [
-            (ext, 'pending', WORKSPACE_A, kb.get_uuid()) for ext in sorted(expected)
-        ]
-    finally:
-        await engine.dispose()
+    app.workspace_service.get_execution_binding = binding
+    async with db.tenant_uow(CONTEXT.workspace_uuid):
+        key = await upload(kb, b'PDF', 'doc.pdf')
+        task_id = await kb.store_file(CONTEXT, key)
+        assert not app.plugin_connector.documents
+    await app.task_mgr.get_task_by_id(task_id).task
+    assert worker_reads == [kb.get_uuid()]
+    assert (await files(kb))[0].status == 'completed'
 
 
-class TestStoreFileTask:
+async def test_only_existing_uploads_in_the_current_workspace_and_generation_can_be_admitted(kb):
+    other = replace(CONTEXT, workspace_uuid='00000000-0000-0000-0000-00000000000b')
+    stale = replace(CONTEXT, placement_generation=1)
 
-    @pytest.mark.asyncio
-    async def test_store_file_task_opens_uow_before_first_database_helper(self):
-        kb = _make_kb()
-        active_workspace = contextvars.ContextVar('rag_task_workspace', default=None)
-        observed = []
+    def key(scope, kind='upload_document'):
+        return StorageMgr.scoped_object_key(scope, owner_type=kind, owner='editor', key='doc.pdf')
 
-        @asynccontextmanager
-        async def tenant_uow(workspace_uuid):
-            token = active_workspace.set(workspace_uuid)
-            try:
-                yield
-            finally:
-                active_workspace.reset(token)
+    invalid = [key(other), key(stale), key(CONTEXT, 'plugin_config'), 'raw.pdf']
+    for name in invalid:
+        await kb.ap.storage_mgr.storage_provider.save(name, b'data')
+    for name in [*invalid, key(CONTEXT)]:
+        with pytest.raises(WorkspaceNotFoundError, match='Upload not found'):
+            await kb.store_file(CONTEXT, name)
+    assert kb.ap.plugin_connector.retained() == set(invalid)
+    assert not await files(kb) and not kb.ap.task_mgr.get_all_tasks()
 
-        kb.ap.persistence_mgr.mode = SimpleNamespace(value='cloud_runtime')
-        kb.ap.persistence_mgr.tenant_uow = tenant_uow
 
-        async def assert_execution_context(_context):
-            observed.append(active_workspace.get())
-
-        kb._assert_execution_context = AsyncMock(side_effect=assert_execution_context)
-        kb._set_file_status = AsyncMock(side_effect=[True, True])
-        kb._ingest_document = AsyncMock(return_value={'status': 'completed', 'document_id': 'file-uuid'})
-        object_key = _upload_key('scoped.pdf')
-        file_obj = SimpleNamespace(uuid='file-uuid', file_name=object_key, extension='pdf', artifact_id=None)
-
-        await kb._store_file_task(CONTEXT, file_obj, Mock())
-
-        assert observed[0] == WORKSPACE_A
-
-    @pytest.mark.asyncio
-    async def test_store_file_task_marks_completed_and_cleans_storage(self):
-        kb = _make_kb()
-        kb._ingest_document = AsyncMock(return_value={'status': 'completed', 'document_id': 'file-uuid'})
-        object_key = _upload_key('test.pdf')
-        file_obj = SimpleNamespace(uuid='file-uuid', file_name=object_key, extension='pdf', artifact_id=None)
-        task_context = Mock()
-
-        await kb._store_file_task(CONTEXT, file_obj, task_context)
-
-        task_context.set_current_action.assert_called_once_with('Processing file')
-        kb.ap.storage_mgr.storage_provider.size.assert_awaited_once_with(object_key)
-        kb._ingest_document.assert_awaited_once()
-        statements = [call.args[0].compile().params for call in kb.ap.persistence_mgr.execute_async.await_args_list]
-        assert [params['status'] for params in statements] == ['processing', 'completed']
-        assert statements[-1]['engine_document_id'] == 'file-uuid'
-        kb.ap.storage_mgr.storage_provider.delete.assert_awaited_once_with(object_key)
-
-    @pytest.mark.asyncio
-    async def test_store_file_task_marks_failed_and_cleans_storage(self):
-        kb = _make_kb()
-        kb._ingest_document = AsyncMock(
-            return_value={'status': 'failed', 'error_message': 'parser failed', 'document_id': 'file-uuid'}
+async def accepted(kb, data, expected):
+    plugin = kb.ap.plugin_connector
+    key = await upload(kb, data)
+    first = await kb.store_file(CONTEXT, key)
+    tasks = kb.ap.task_mgr.get_all_tasks()
+    assert len(tasks) == len(expected) and tasks[0].id == first
+    await asyncio.gather(*(task.task for task in tasks))
+    rows = await files(kb)
+    assert len(rows) == len(expected)
+    assert all(
+        row.status == 'completed' and row.workspace_uuid == CONTEXT.workspace_uuid and row.kb_id == kb.get_uuid()
+        for row in rows
+    )
+    assert set(plugin.documents) == {row.file_name for row in rows}
+    for row in rows:
+        StorageMgr.require_scoped_object_key(
+            CONTEXT,
+            row.file_name,
+            expected_owner_type='upload_document',
+            expected_owner=f'knowledge-base:{kb.get_uuid()}',
         )
-        object_key = _upload_key('bad.pdf')
-        file_obj = SimpleNamespace(uuid='file-uuid', file_name=object_key, extension='pdf', artifact_id=None)
-        task_context = Mock()
+    actual = [(row.extension, plugin.documents[row.file_name]) for row in rows]
+    # Compare every byte but keep multi-megabyte documents out of pytest diffs and JUnit.
+    if sorted(actual) != sorted(expected):
 
-        with pytest.raises(Exception, match='parser failed'):
-            await kb._store_file_task(CONTEXT, file_obj, task_context)
+        def describe(members):
+            import hashlib
 
-        statements = [call.args[0].compile().params for call in kb.ap.persistence_mgr.execute_async.await_args_list]
-        assert [params['status'] for params in statements] == ['processing', 'failed']
-        assert statements[-1]['engine_document_id'] == 'file-uuid'
-        kb.ap.storage_mgr.storage_provider.delete.assert_awaited_once_with(object_key)
+            return sorted((suffix, len(body), hashlib.sha256(body).hexdigest()[:12]) for suffix, body in members)
 
-
-class TestDeleteDocument:
-    @pytest.mark.asyncio
-    async def test_delete_document_returns_false_when_no_plugin_id(self):
-        kb = _make_kb(plugin_id=None)
-
-        result = await kb._delete_document(CONTEXT, 'doc-id')
-
-        assert result is False
-
-    @pytest.mark.asyncio
-    async def test_delete_document_calls_configured_rag_plugin(self):
-        kb = _make_kb()
-        kb.ap.plugin_connector.call_rag_delete_document = AsyncMock(return_value=True)
-
-        result = await kb._delete_document(CONTEXT, 'doc-id')
-
-        assert result is True
-        kb.ap.plugin_connector.call_rag_delete_document.assert_awaited_once_with(
-            'author/engine', 'doc-id', 'test-kb-uuid'
+        pytest.fail(
+            f'Ingested bytes differ (extension, size, SHA-256 prefix). '
+            f'Expected {describe(expected)}, received {describe(actual)}'
         )
+    assert not plugin.retained()
 
-    @pytest.mark.asyncio
-    async def test_delete_document_returns_false_on_plugin_error(self):
-        kb = _make_kb()
-        kb.ap.plugin_connector.call_rag_delete_document = AsyncMock(side_effect=Exception('plugin error'))
 
-        result = await kb._delete_document(CONTEXT, 'doc-id')
+async def test_supported_members_keep_their_bytes_when_a_sibling_is_corrupt(kb):
+    payload = b'\xff\xfe\x00\x80\r\n'
+    data = archive(
+        {
+            'bad.txt': b'bad checksum',
+            'subdir/aa.MD': payload,
+            'nested\\empty.TXT': b'',
+            'nested\\.hidden\\ignored.md': b'hidden',
+            '__MACOSX/note.txt': b'metadata',
+            'image.png': b'image',
+            'page.html': b'page',
+            'doc.pdf': b'PDF',
+        }
+    )
+    data = data.replace(b'aa.MD', 'é.MD'.encode()).replace(b'bad checksum', b'CRC mismatch')
+    await accepted(kb, data, [('md', payload), ('txt', b''), ('html', b'page'), ('pdf', b'PDF')])
 
-        assert result is False
-        kb.ap.logger.error.assert_called_once()
+
+async def rejected(kb, data, message, exception=ValueError):
+    key = await upload(kb, data)
+    with pytest.raises(exception, match=message):
+        await kb.store_file(CONTEXT, key)
+    assert not kb.ap.plugin_connector.retained()
+    assert not await files(kb) and not kb.ap.task_mgr.get_all_tasks()
+
+
+@pytest.mark.parametrize(
+    ('data', 'exception', 'message'),
+    [
+        (b'', zipfile.BadZipFile, 'File is not a zip file'),
+        (archive({'note.txt': b'x'})[:-22], zipfile.BadZipFile, 'File is not a zip file'),
+        (archive({}), ValueError, 'No supported files found'),
+        (archive({'x.txt': b'x'}).replace(b'x.txt', b'\xff.txt'), UnicodeDecodeError, 'utf-8'),
+        (archive({'image.png': b'image'}), ValueError, 'No supported files found'),
+        (archive({f'doc-{i}.txt': b'text' for i in range(9)}), ValueError, 'too many supported documents'),
+        (archive({'doc.txt': b'A' * 1024**2}, True), ValueError, 'compression-ratio limit'),
+    ],
+    ids=['empty', 'truncated', 'no-entries', 'invalid-utf8', 'unsupported', 'document-count', 'ratio'],
+)
+async def test_invalid_archives_publish_nothing(kb, data, exception, message):
+    await rejected(kb, data, message, exception)
+
+
+@pytest.mark.parametrize('extra', [False, True])
+async def test_entry_budget_also_counts_unsupported_entries_and_directories(kb, extra):
+    data = archive({'note.txt': b'hello', **{f'{i}.png': b'' for i in range(1022 + extra)}})
+    if extra:
+        await rejected(kb, data, 'too many entries')
+    else:
+        await accepted(kb, data, [('txt', b'hello')])
+
+
+@pytest.mark.parametrize('extra', [False, True])
+async def test_archive_read_limit_is_inclusive_and_does_not_consume_unread_uploads(kb, extra):
+    data = archive({'note.txt': b'payload'})
+    key = await upload(kb, data)
+    limit = len(data) - extra
+    kb.ap.instance_config.data['storage'] = {'max_object_read_bytes': limit}
+    if extra:
+        with pytest.raises(ValueError, match=f'exceeds the {limit}-byte read limit'):
+            await kb.store_file(CONTEXT, key)
+        assert kb.ap.plugin_connector.retained() == {key}
+        assert not await files(kb) and not kb.ap.task_mgr.get_all_tasks()
+    else:
+        await kb.store_file(CONTEXT, key)
+        await kb.ap.task_mgr.wait_all()
+        assert list(kb.ap.plugin_connector.documents.values()) == [b'payload']
+        assert not kb.ap.plugin_connector.retained()
+
+
+LIMIT = 10 * 1024**2
+
+
+@pytest.mark.parametrize(
+    ('sizes', 'error'),
+    [
+        ([LIMIT] * 4 + [0] * 4, None),
+        ([1, LIMIT + 1], 'ZIP document exceeds the file size limit: doc-1.txt'),
+        ([LIMIT] * 4 + [1], 'ZIP documents exceed the uncompressed size limit'),
+    ],
+    ids=['inclusive', 'member-one-byte-over', 'total-one-byte-over'],
+)
+async def test_document_limits_apply_to_the_whole_archive_before_publishing(kb, sizes, error):
+    # Keep the ratio below the compression limit even for large members.
+    padding = random.Random(0).randbytes(2048) + bytes(65536)
+    entries = {}
+    for i, size in enumerate(sizes):
+        block = bytes([i]) + padding
+        entries[f'doc-{i}.txt'] = (block * (size // len(block) + 1))[:size]
+    data = archive(entries, compressed=True)
+    if error:
+        await rejected(kb, data, error)
+    else:
+        await accepted(kb, data, [('txt', body) for body in entries.values()])
+
+
+@pytest.mark.parametrize('capacity', [False, True], ids=['continue', 'queue-full'])
+async def test_mid_import_rejection_preserves_only_accepted_documents(kb, capacity):
+    app = kb.ap
+    plugin = app.plugin_connector
+    plugin.release.clear()
+    data = archive({'first.md': b'first', 'rejected.pdf': b'rejected', 'last.txt': b'last'})
+    key = await upload(kb, data)
+    if capacity:
+        app.instance_config.data['system'] = {'task_retention': {'max_active_user_tasks_per_workspace': 1}}
+        with pytest.raises(TaskCapacityError):
+            await kb.store_file(CONTEXT, key)
+        expected = {'md': b'first'}
+    else:
+        create = app.task_mgr.create_user_task
+
+        def admit(coro, *, name, **kwargs):
+            if name.endswith('.pdf'):
+                raise RuntimeError('task rejected')
+            return create(coro, name=name, **kwargs)
+
+        app.task_mgr.create_user_task = admit
+        await kb.store_file(CONTEXT, key)
+        expected = {'md': b'first', 'txt': b'last'}
+
+    rows = await files(kb)
+    assert sorted(row.extension for row in rows) == sorted(expected)
+    assert plugin.retained() == {row.file_name for row in rows}
+    plugin.release.set()
+    await app.task_mgr.wait_all()
+    assert plugin.documents == {row.file_name: expected[row.extension] for row in rows}
+    assert not plugin.retained()

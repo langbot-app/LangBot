@@ -243,7 +243,7 @@ class LangBotAPIProxy:
     @run_scoped
     async def commit_run_files(self, file_ids: list[str]):
         """Publish selected files under the producer's frozen Host policy."""
-        from langbot_plugin.api.entities.builtin.runner.box import BoxFile
+        from langbot_plugin.api.entities.builtin.runner.files import RunFile
 
         result = await self.plugin_runtime_handler.call_action(
             PluginToRuntimeAction.COMMIT_RUN_FILES,
@@ -251,7 +251,7 @@ class LangBotAPIProxy:
             180,
             cancel_peer_on_cancel=True,
         )
-        return [BoxFile.model_validate(item) for item in result["items"]]
+        return [RunFile.model_validate(item) for item in result["items"]]
 
     @run_scoped
     async def get_langbot_version(self) -> str:

@@ -34,7 +34,7 @@ from langbot.pkg.workflow.agents import submit_agent
 from langbot.pkg.workflow.runtime import WorkflowRuntime
 from tests.daily.semantic import semantic_examples
 from tests.daily.semantic.test_task_publication import OWNER, _replica
-from tests.unit_tests.agent import test_orchestrator_integration as fixtures
+from tests.unit_tests.agent import orchestrator_helpers as fixtures
 
 pytestmark = pytest.mark.daily_semantic
 EXECUTION = ExecutionContext.from_request(OWNER)

@@ -3,7 +3,7 @@ title: "MCP サーバー"
 description: "MCP（Model Context Protocol）サーバーを LangBot に接続し、外部ツールやデータソースで AI ボットを拡張。"
 ---
 
-LangBot は MCP サーバー由来のツールを利用できます。MCP サーバーを追加すれば、ツール使用を有効にしたモデルを持つ組み込み Agent が会話中にそのツールを呼び出せます。
+LangBot は MCP サーバー由来のツールを利用できます。MCP サーバーを追加すれば、ツール呼び出しに対応したモデルを持つ組み込み Agent が会話中にそのツールを呼び出せます。
 
 ツールの呼び出しが成功し、`content` 配列が空の場合、LangBot は返された `structuredContent` オブジェクトを JSON テキストとして Agent に渡します。`content` にブロックがある場合は、結果の重複を避けるため、そのブロックだけを使います。
 
@@ -25,7 +25,7 @@ LangBot は MCP サーバー由来のツールを利用できます。MCP サー
 </Note>
 
 <Note>
-MCP ツールを使うには、チャットで**組み込み Agent** を選択し、**ツール使用が有効化されたモデル**を使用する必要があります。[モデル](../models/readme)を参照。Dify、n8n、Langflow、Coze などの外部 Runner は各プラットフォームのツール機構を使います。
+MCP ツールを使うには、チャットで**組み込み Agent** を選択し、**ツール呼び出し対応モデル**を使用する必要があります。[モデル](../models/readme)を参照。Dify、n8n、Langflow、Coze などの外部 Runner は各プラットフォームのツール機構を使います。
 </Note>
 
 ## MCP サーバーをインストール
@@ -119,4 +119,4 @@ stdio MCP はネットワーク専用 Box モードで動作します。`box.hos
 | stdio MCP が接続中のまま | Box Runtime の状態、`startup_timeout_sec` が短すぎないか |
 | 依存インストールに失敗 | sandbox がネットワークを許可しているか、パッケージ名と引数が正しいか |
 | 旧 `box.host_path` エラー | `box.host_path` を削除し、`npx` / `uvx` またはリモート HTTP/SSE MCP サーバーへ移行してください |
-| Agent が MCP ツールを認識しない | チャットで組み込み Agent を使っているか、モデルでツール使用を有効にしているか、MCP がチャットにバインドされているか |
+| Agent が MCP ツールを認識しない | チャットで組み込み Agent を使っているか、モデルがツール呼び出しに対応しているか、MCP がチャットにバインドされているか |

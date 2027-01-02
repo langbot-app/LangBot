@@ -24,7 +24,7 @@ from langbot.pkg.entity.persistence.plugin import PluginSetting
 from langbot.pkg.entity.persistence.runner_state import RunnerState
 from langbot.pkg.persistence.alembic_runner import get_alembic_current, get_alembic_head, run_alembic_upgrade
 from langbot.pkg.utils import importutil
-from tests.unit_tests.agent import test_orchestrator_integration as host
+from tests.unit_tests.agent import orchestrator_helpers as host
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.daily_journey, pytest.mark.contract('upgrade_journey')]
 

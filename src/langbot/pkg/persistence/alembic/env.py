@@ -21,6 +21,7 @@ from langbot.pkg.entity.persistence import (
     agent_run,  # noqa: F401
     runner_state,  # noqa: F401
     apikey,  # noqa: F401
+    execution_runtime,  # noqa: F401
     bot,  # noqa: F401
     bstorage,  # noqa: F401
     event_log,  # noqa: F401
@@ -62,6 +63,7 @@ def run_migrations_online() -> None:
 
     context.configure(
         connection=connection,
+        transactional_ddl=context.config.attributes.get('transactional_ddl'),
         target_metadata=target_metadata,
         # render_as_batch=True is critical for SQLite ALTER TABLE support
         render_as_batch=True,

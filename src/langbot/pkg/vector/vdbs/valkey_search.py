@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import struct
 from typing import Any
 
@@ -302,6 +303,23 @@ class ValkeySearchVectorDatabase(VectorDatabase):
     # ------------------------------------------------------------------ #
     # Filter mapping (canonical triples -> FT query fragment)
     # ------------------------------------------------------------------ #
+    @staticmethod
+    def _finite_number(value: Any, *, field: str, op: str) -> float:
+        if isinstance(value, bool):
+            raise ValueError(f'Valkey Search: boolean value not allowed for numeric operator {op!r} on field {field!r}')
+        num = float(value)
+        if not math.isfinite(num):
+            raise ValueError(
+                f'Valkey Search: non-finite value {value!r} not allowed for operator {op!r} on field {field!r}'
+            )
+        return num
+
+    @staticmethod
+    def _tag_list_values(value: Any, *, field: str, op: str) -> list[Any]:
+        if isinstance(value, (list, tuple, set, frozenset)):
+            return list(value)
+        raise ValueError(f'Valkey Search: operator {op!r} on field {field!r} requires a list/tuple/set of values')
+
     def _triples_to_ft(self, filter: dict[str, Any] | None) -> str | None:
         """Translate a canonical filter dict into an FT filter expression.
 
@@ -323,23 +341,29 @@ class ValkeySearchVectorDatabase(VectorDatabase):
             elif op == '$ne':
                 fragments.append(f'-@{field}:{{{self._encode_and_escape_tag(value)}}}')
             elif op == '$in':
-                if isinstance(value, list) and not value:
+                items = self._tag_list_values(value, field=field, op=op)
+                if not items:
                     return None
-                joined = '|'.join(self._encode_and_escape_tag(v) for v in value)
+                joined = '|'.join(self._encode_and_escape_tag(v) for v in items)
                 fragments.append(f'@{field}:{{{joined}}}')
             elif op == '$nin':
-                if isinstance(value, list) and not value:
+                items = self._tag_list_values(value, field=field, op=op)
+                if not items:
                     continue
-                joined = '|'.join(self._encode_and_escape_tag(v) for v in value)
+                joined = '|'.join(self._encode_and_escape_tag(v) for v in items)
                 fragments.append(f'-@{field}:{{{joined}}}')
             elif op == '$gt':
-                fragments.append(f'@{field}:[({float(value)} +inf]')
+                num = self._finite_number(value, field=field, op=op)
+                fragments.append(f'@{field}:[({num} +inf]')
             elif op == '$gte':
-                fragments.append(f'@{field}:[{float(value)} +inf]')
+                num = self._finite_number(value, field=field, op=op)
+                fragments.append(f'@{field}:[{num} +inf]')
             elif op == '$lt':
-                fragments.append(f'@{field}:[-inf ({float(value)}]')
+                num = self._finite_number(value, field=field, op=op)
+                fragments.append(f'@{field}:[-inf ({num}]')
             elif op == '$lte':
-                fragments.append(f'@{field}:[-inf {float(value)}]')
+                num = self._finite_number(value, field=field, op=op)
+                fragments.append(f'@{field}:[-inf {num}]')
             else:
                 # normalize_filter() already rejects unknown operators, so this
                 # only triggers if SUPPORTED_OPS grows without this chain being
@@ -443,6 +467,8 @@ class ValkeySearchVectorDatabase(VectorDatabase):
         metadatas: list[dict[str, Any]],
         documents: list[str] | None = None,
     ) -> None:
+        if len(ids) != len(embeddings_list):
+            raise ValueError(f'ids ({len(ids)}) and embeddings_list ({len(embeddings_list)}) must have the same length')
         if not embeddings_list:
             return
 
@@ -545,8 +571,9 @@ class ValkeySearchVectorDatabase(VectorDatabase):
         grouping. A bare ``*`` (match-all) and single-term expressions are left
         untouched.
         """
-        if pre and pre != '*' and ' ' in pre.strip():
-            return f'({pre})'
+        stripped = pre.strip()
+        if stripped and stripped != '*' and (' ' in stripped or stripped.startswith('-')):
+            return f'({stripped})'
         return pre
 
     async def _run_knn_search(

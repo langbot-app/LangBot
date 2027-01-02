@@ -16,7 +16,7 @@ from quart.datastructures import FileStorage
 import yaml
 from langbot_plugin.api.entities.builtin.platform import events, message
 
-from langbot.pkg.box.binding import run_context
+from langbot.pkg.agent.runner.run_context import run_context
 from langbot.pkg.api.http.controller.groups.pipelines.websocket_chat import WebSocketChatRouterGroup
 from langbot.pkg.api.http.service.monitoring import MonitoringService
 from langbot.pkg.core.app import Application
@@ -24,7 +24,7 @@ from langbot.pkg.discover.engine import Component
 from langbot.pkg.platform.botmgr import PlatformManager
 from tests.integration.storage.test_artifact_management import _pins, _system
 from tests.integration.storage.test_artifact_run_outputs import _start_run, _end_run
-from tests.integration.storage.test_artifacts import (
+from tests.integration.storage.artifact_helpers import (
     _expire,
     artifact_replicas,  # noqa: F401
     persistence_case,  # noqa: F401

@@ -172,7 +172,6 @@ async def test_blocked_llm_provider_does_not_hold_tenant_database_session():
             return_value=SimpleNamespace(
                 model_entity=SimpleNamespace(
                     workspace_uuid='workspace-a',
-                    abilities=[],
                     extra_args={},
                 ),
                 provider=SimpleNamespace(invoke_llm=invoke_llm),

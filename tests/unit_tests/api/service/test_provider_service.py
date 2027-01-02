@@ -172,8 +172,8 @@ async def test_counts_and_scan_status_distinguish_model_families_and_providers(c
         async def scan_models(self, api_key=None):
             assert api_key == 'catalog-key'
             return [{'id': 'shared', 'type': kind} for _, kind, _ in FAMILIES] + [
-                {'name': 'llm-0'},
-                {'name': 'elsewhere'},
+                {'name': 'llm-0', 'supports_web_search': True},
+                {'name': 'elsewhere', 'supports_url_context': True},
             ]
 
     catalog.model_mgr.requester_dict['local'] = Directory
@@ -199,6 +199,8 @@ async def test_counts_and_scan_status_distinguish_model_families_and_providers(c
     )
     assert await service.get_provider_model_counts(CTX, key) == expected
     scanned = (await service.scan_provider_models(CTX, key))['models']
+    assert [row['name'] for row in scanned if row['supports_web_search']] == ['llm-0']
+    assert [row['name'] for row in scanned if row['supports_url_context']] == ['elsewhere']
     assert sorted((row['type'], row['name'], row['already_added']) for row in scanned) == [
         ('asr', 'shared', False),
         ('embedding', 'shared', True),

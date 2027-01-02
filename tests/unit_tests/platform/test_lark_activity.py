@@ -156,11 +156,14 @@ async def test_explicit_answer_streams_are_not_merged():
 
 
 @pytest.mark.asyncio
-async def test_chat_activity_uses_progress_card_through_message_policy(monkeypatch):
+async def test_chat_activity_uses_progress_card_through_message_policy():
     from langbot.pkg.pipeline import activity
-    from tests.unit_tests.test_pipeline_activity import setup
+    from langbot.pkg.message_policy.runtime import MessagePolicyRuntime
+    from unit_tests.pipeline.scheduling import enqueue, make_app
 
-    ap, query, _ = setup(monkeypatch, {'activity-enabled': True})
+    ap = make_app()
+    query = await enqueue(ap)
+    MessagePolicyRuntime(ap, {}).attach(query, {'output': {'misc': {'activity-enabled': True}}})
     query.adapter = make_adapter({'enable-stream-reply': True})
     query.message_event = source()
     await activity.notify_activity(ap, query, 'tool', 'search')
@@ -173,7 +176,7 @@ async def test_chat_activity_uses_progress_card_through_message_policy(monkeypat
     assert 'search' in updates[0].args[0].request_body.content
     assert 'docs' in updates[1].args[0].request_body.content
     assert query.resp_messages == []
-    ap.logger.debug.assert_not_called()
+    assert not query.adapter.card_id_dict
 
 
 @pytest.mark.asyncio

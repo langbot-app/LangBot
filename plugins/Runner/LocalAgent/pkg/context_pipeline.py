@@ -31,6 +31,7 @@ from pkg.messages import (
     copy_message,
     get_effective_prompt_config,
 )
+from pkg.model_calling import ModelCallError
 from pkg.rag import RagChunk, format_rag_chunks, prune_redundant_memory_records, retrieve_rag_chunks
 
 DEFAULT_HISTORY_FETCH_LIMIT = 50
@@ -470,6 +471,8 @@ class HostContextTokenCounter:
 
     def _use_estimates(self, exc: Exception) -> None:
         if isinstance(exc, AgentAPIException):
+            if exc.error.code == "unsupported_pdf_input":
+                raise ModelCallError(str(exc), code=exc.error.code) from exc
             # Some Hosts send only a code, so the SDK preserves it under response_data.
             response = exc.error.details.get("response_data")
             remote = response.get("code") if isinstance(response, dict) else None
@@ -1407,7 +1410,16 @@ def _message_from_transcript_item(item: dict[str, typing.Any], current_event_id:
     content_json = item.get("content_json")
     if isinstance(content_json, dict):
         try:
-            return Message.model_validate(content_json)
+            message = Message.model_validate(content_json)
+            # Legacy transcripts can embed images even when attachment refs were
+            # excluded. Filter only history, never media selected by this run.
+            if isinstance(message.content, list):
+                parts = [part for part in message.content if part.type not in ("image_url", "image_base64")]
+                if len(parts) != len(message.content):
+                    message = message.model_copy(
+                        update={"content": parts or "[Previous image. Ask the user to reattach it if needed.]"}
+                    )
+            return message
         except Exception:
             logger.debug("Failed to parse transcript content_json as Message", exc_info=True)
 

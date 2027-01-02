@@ -16,7 +16,7 @@ from langbot.pkg.api.context import PrincipalContext, PrincipalType
 from langbot.pkg.api.mcp.context import bind_request_context, reset_request_context
 from langbot.pkg.api.mcp.server import LangBotMCPServer
 from langbot.pkg.storage.artifacts import MAX_ARTIFACT_BYTES
-from tests.integration.storage.test_artifacts import (
+from tests.integration.storage.artifact_helpers import (
     artifact_replicas,  # noqa: F401 -- real authenticated service fixture
     persistence_case,  # noqa: F401 -- fixture dependency of replicas
     replicas,  # noqa: F401 -- fixture dependency of artifact_replicas

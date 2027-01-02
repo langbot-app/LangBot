@@ -168,7 +168,7 @@ async def _build_sqlite_pipeline_harness(
         get_session=AsyncMock(side_effect=get_sess),
         get_conversation=AsyncMock(return_value=conv),
     )
-    model = SimpleNamespace(model_entity=SimpleNamespace(uuid='test-model', name='m', abilities=['func_call']))
+    model = SimpleNamespace(model_entity=SimpleNamespace(uuid='test-model', name='m'))
     ap.model_mgr = SimpleNamespace(get_model_by_uuid=AsyncMock(return_value=model))
     ap.tool_mgr = SimpleNamespace(get_resolved_tool_catalog=AsyncMock(return_value=[]))
 

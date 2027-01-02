@@ -196,26 +196,41 @@ async def test_route_authentication_failure_is_counted(ap):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('failed', [False, True])
-async def test_real_ingest_outcome(ap, failed):
-    from tests.unit_tests.rag.test_file_storage import _make_kb, _upload_key, CONTEXT
+async def test_upload_and_ingest_metrics_track_the_actual_task_without_content(ap, failed, tmp_path, monkeypatch):
+    from langbot.pkg.core.taskmgr import AsyncTaskManager
+    from langbot.pkg.storage.mgr import StorageMgr
+    from langbot.pkg.storage.providers import localstorage
+    from tests.utils.knowledge_service import CONTEXT, ENGINE, knowledge_service
 
-    kb = _make_kb()
-    kb.ap.instance_config = ap.instance_config
-    kb._ingest_document = AsyncMock(
-        return_value={
+    async def ingest(plugin_id, request):
+        return {
             'status': 'failed' if failed else 'completed',
             'error_message': 'private error',
             'document_id': 'document',
         }
-    )
-    file = SimpleNamespace(uuid='file', file_name=_upload_key('private.pdf'), extension='pdf', artifact_id=None)
-    if failed:
-        with pytest.raises(Exception, match='private error'):
-            await kb._store_file_task(CONTEXT, file, Mock())
-    else:
-        await kb._store_file_task(CONTEXT, file, Mock())
+
+    async with knowledge_service() as service:
+        host = service.ap
+        host.instance_config = ap.instance_config
+        host.event_loop = asyncio.get_running_loop()
+        host.task_mgr = AsyncTaskManager(host)
+        host.plugin_connector.call_rag_ingest = ingest
+        monkeypatch.setattr(localstorage, 'LOCAL_STORAGE_PATH', str(tmp_path))
+        host.storage_mgr = StorageMgr(host)
+        host.storage_mgr.storage_provider = localstorage.LocalStorageProvider(host)
+        key = await host.storage_mgr.save_scoped(
+            CONTEXT, owner_type='upload_document', owner='editor', key='private.PDF', value=b'private document'
+        )
+        kb = await service.create_knowledge_base(CONTEXT, {'knowledge_engine_plugin_id': ENGINE})
+        task_id = await service.store_file(CONTEXT, kb, key)
+        await host.task_mgr.wait_all()
+        task = host.task_mgr.get_task_by_id(task_id)
+        assert task.to_public_dict()['status'] == ('failed' if failed else 'succeeded')
+
     entries = usage.take_batch(CONTEXT.workspace_uuid)['c']
-    ingestion = next(dims for metric, dims, _count in entries if metric == 'kb.file.ingest')
+    (upload,) = [dims for metric, dims, _ in entries if metric == 'kb.file.upload']
+    assert upload['ext'] == 'pdf' and upload['size'] == '<1M'
+    (ingestion,) = [dims for metric, dims, _ in entries if metric == 'kb.file.ingest']
     assert ingestion['outcome'] == ('failed' if failed else 'ok')
     assert ingestion['err'] == ('Exception' if failed else '')
     assert 'private' not in str(entries)
@@ -505,26 +520,6 @@ async def test_install_failure_reason_prefers_a_safe_error_code(ap, mode, error,
 def test_install_failed_outside_an_exception_counts_nothing(ap):
     usage.install_failed(ap, 'ws', 'plugin', 'market')
     assert usage.take_batch('ws') is None
-
-
-@pytest.mark.asyncio
-async def test_upload_records_size_and_extension(ap):
-    from tests.unit_tests.rag.test_file_storage import _make_kb, _upload_key, CONTEXT
-
-    kb = _make_kb()
-    kb.ap.instance_config = ap.instance_config
-
-    def create_task(coroutine, **kwargs):
-        coroutine.close()
-        return SimpleNamespace(id=1, task=Mock())
-
-    kb.ap.task_mgr.create_user_task.side_effect = create_task
-    await kb.store_file(CONTEXT, _upload_key('private.PDF'))
-    entry = usage.take_batch(CONTEXT.workspace_uuid)['c'][0]
-    assert entry[0] == 'kb.file.upload'
-    assert entry[1]['ext'] == 'pdf'
-    assert entry[1]['size'] == '<1M'
-    assert 'private' not in str(entry)
 
 
 @pytest.mark.asyncio

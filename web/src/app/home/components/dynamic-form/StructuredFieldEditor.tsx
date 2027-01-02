@@ -63,11 +63,6 @@ export default function StructuredFieldEditor({
           }
         }}
       />
-      {invalid && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
     </div>
   );
 }

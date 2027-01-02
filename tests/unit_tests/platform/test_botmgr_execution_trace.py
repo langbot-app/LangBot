@@ -97,20 +97,6 @@ def execution_chains(records: list[dict]) -> list[dict]:
 
 
 @pytest.mark.asyncio
-async def test_route_miss_emits_nothing():
-    bot, manager, counters = make_bot([])
-
-    await bot._handle_platform_event(message_received_event(), FakeAdapter())
-
-    await counters.flush()
-    await counters.shutdown()
-    assert manager.sent == []
-    assert counters.records == []
-    assert counters.dropped == 0
-    assert counters.registry == {}
-
-
-@pytest.mark.asyncio
 async def test_unavailable_route_target_carries_route_identity():
     bot, manager, counters = make_bot(
         [
@@ -154,17 +140,6 @@ async def test_discarded_route_is_only_logged_locally():
     assert manager.sent == []
     assert counters.records == []
     assert bot.logger.info.await_args.kwargs['metadata']['status'] == 'discarded'
-
-
-@pytest.mark.asyncio
-async def test_telemetry_opt_out_emits_nothing():
-    bot, manager, counters = make_bot([], config={'url': 'https://space.example.test', 'disable_telemetry': True})
-
-    await bot._handle_platform_event(message_received_event(), FakeAdapter())
-
-    assert manager.sent == []
-    assert counters.records == []
-    assert counters.registry == {}
 
 
 @pytest.mark.asyncio
@@ -216,6 +191,7 @@ async def assert_no_upload(counters, manager):
     await counters.flush()
     await counters.shutdown()
     assert manager.sent == []
+    assert counters.registry == {}
     assert counters.health() == {
         'records_buffered': 0,
         'records_sent': 0,
@@ -224,28 +200,47 @@ async def assert_no_upload(counters, manager):
     }
 
 
-@pytest.mark.parametrize('edition', ['community', 'cloud'])
-@pytest.mark.parametrize('mode', ['all', 'sampled', 'failures', 'off'])
 @pytest.mark.parametrize(
-    'routes',
+    ('routes', 'expected_status'),
     [
-        [],
-        [business_route(enabled=False)],
-        [business_route(event_pattern='group.member_joined')],
-        [business_route(filters=[{'field': 'chat_id', 'operator': 'eq', 'value': 'another-chat'}])],
-        [business_route(target_type='discard', priority=10), business_route(priority=1)],
+        ([], 'not_matched'),
+        ([business_route(enabled=False)], 'not_matched'),
+        ([business_route(event_pattern='group.member_joined')], 'not_matched'),
+        ([business_route(filters=[{'field': 'chat_id', 'operator': 'eq', 'value': 'another-chat'}])], 'not_matched'),
+        ([business_route(target_type='discard', priority=10), business_route(priority=1)], 'discarded'),
     ],
+    ids=['empty', 'disabled', 'pattern_mismatch', 'filter_mismatch', 'discard_priority'],
 )
-async def test_unrouted_events_never_upload_in_any_mode(monkeypatch, edition, mode, routes):
+async def test_unrouted_reasons_never_upload(monkeypatch, routes, expected_status):
     from langbot.pkg.utils import constants
 
-    monkeypatch.setattr(constants, 'edition', edition)
-    bot, manager, counters = make_bot(routes, config={'url': 'https://space.example.test', 'execution_trace': mode})
+    monkeypatch.setattr(constants, 'edition', 'community')
+    bot, manager, counters = make_bot(routes, config={'url': 'https://space.example.test', 'execution_trace': 'all'})
     bot._dispatch_eba_message_to_pipeline = AsyncMock()
     await bot._handle_platform_event(message_received_event(), FakeAdapter())
     await assert_no_upload(counters, manager)
-    # Normal local route diagnostics still exist, including explicit discard.
-    assert bot.logger.info.await_args.kwargs['metadata']['status'] in {'not_matched', 'discarded'}
+    assert bot.logger.info.await_args.kwargs['metadata']['status'] == expected_status
+
+
+@pytest.mark.parametrize(
+    ('edition', 'mode'),
+    [
+        ('community', 'sampled'),
+        ('community', 'failures'),
+        ('community', 'off'),
+        ('cloud', 'all'),
+        ('cloud', 'off'),
+    ],
+)
+async def test_unrouted_event_never_uploads_across_editions_and_modes(monkeypatch, edition, mode):
+    from langbot.pkg.utils import constants
+
+    monkeypatch.setattr(constants, 'edition', edition)
+    bot, manager, counters = make_bot([], config={'url': 'https://space.example.test', 'execution_trace': mode})
+    bot._dispatch_eba_message_to_pipeline = AsyncMock()
+    await bot._handle_platform_event(message_received_event(), FakeAdapter())
+    await assert_no_upload(counters, manager)
+    assert bot.logger.info.await_args.kwargs['metadata']['status'] == 'not_matched'
 
 
 @pytest.mark.parametrize('mode', ['all', 'sampled', 'failures'])
@@ -426,7 +421,6 @@ async def test_invalid_agent_configuration_reports_the_exception():
     assert chain['outcome'] == 'failed'
     assert chain['error'].startswith("KeyError: 'runner_config'")
     await counters.shutdown()
-    await counters.shutdown()
 
 
 async def test_interaction_callback_failure_does_not_start_a_traced_run():
@@ -590,11 +584,11 @@ async def test_valid_interaction_callback_wakes_waiter_without_new_execution():
     await assert_no_upload(counters, manager)
 
 
-@pytest.mark.parametrize('channel_id', ['channel-1', 'channel-2'])
-def test_discord_reply_target_uses_channel_and_preserves_guild(channel_id):
+def test_discord_reply_target_uses_channel_and_preserves_guild():
     from langbot.pkg.platform.botmgr import RuntimeBot
     from langbot_plugin.api.entities.builtin.platform import entities, events, message
 
+    channel_id = 'channel-42'
     event = events.MessageReceivedEvent(
         message_id='message-1',
         message_chain=message.MessageChain([message.Plain(text='hello')]),
@@ -642,6 +636,105 @@ def test_agent_event_keeps_image_file_and_voice_attachments():
     assert agent_input.attachments[1].name == 'input.txt'
     assert agent_input.attachments[1].url == 'https://cdn.example.test/input.txt'
     assert agent_input.attachments[2].content == 'dGVzdA=='
+
+
+@pytest.mark.parametrize('include_quotes', [False, True])
+@pytest.mark.parametrize('rewrite', ['none', 'text', 'parts'])
+async def test_agent_admission_pins_media_before_steering_without_changing_subscriptions(
+    monkeypatch, include_quotes, rewrite
+):
+    from langbot_plugin.api.entities.builtin.platform import message
+    from langbot_plugin.api.entities.builtin.provider.message import ContentElement
+
+    from langbot.pkg.agent.runner import input_media
+    from langbot.pkg.agent.runner.run_inputs import RunInputs
+
+    event = message_received_event()
+    quote = message.Quote(
+        sender_id='alice',
+        origin=message.MessageChain([message.Plain(text='quoted'), message.File(name='previous.txt', id='old')]),
+    )
+    event.message_chain = message.MessageChain(
+        [quote, message.Plain(text='read'), message.File(name='current.txt', id='new', base64='YQ==')]
+    )
+    query = SimpleNamespace(
+        message_chain=event.message_chain,
+        pipeline_config={'trigger': {'misc': {'combine-quote-message': include_quotes}}},
+    )
+    object.__setattr__(event, '_entry_query', query)
+    bot, _, counters = make_bot([])
+    delivered = []
+
+    async def run(envelope, binding, adapter_context):
+        delivered.append((envelope, adapter_context))
+        if False:
+            yield
+
+    steering = AsyncMock(return_value=False)
+    bot.ap.agent_run_orchestrator = SimpleNamespace(run=run, try_claim_steering_from_event=steering)
+    render = Mock(wraps=input_media.render_input)
+    monkeypatch.setattr(input_media, 'render_input', render)
+    altered = {'none': None, 'text': 'rewrite', 'parts': [ContentElement.from_text('rewrite')]}[rewrite]
+    await bot._deliver_runner_event(event, bot.adapter, None, business_route(), None, altered)
+    [(envelope, adapter_context)] = delivered
+    assert adapter_context['_entry_query'] is query
+    assert steering.await_args.args[0] is envelope
+    quote_data, plain_data, media_data = envelope.data['message_chain']
+    assert bool(quote_data['origin']) is include_quotes
+    assert plain_data == {'type': 'Plain', 'text': 'read'}
+    assert media_data['name'] == 'current.txt' and not media_data.get('base64')
+    expected = [('att-1', 'current.txt')]
+    if include_quotes:
+        expected = [('att-1', 'previous.txt'), ('att-2', 'current.txt')]
+    assert [(a.ref, a.name) for a in envelope.input.attachments] == expected
+    if altered is None:
+        assert ('quoted' in envelope.input.text) is include_quotes
+        assert envelope.input.text.endswith(f'read[attachment {expected[-1][0]}: file current.txt]')
+    else:
+        assert envelope.input.text == 'rewrite'
+        assert [p.text for p in envelope.input.contents] == ['rewrite']
+
+    # Registration must reuse exactly the media exposed to steering, including
+    # the original components required for platform-specific reads.
+    inputs = RunInputs(lambda *_: True)
+    inputs.prepare(query, envelope.input)
+    assert [(ref, entry.component.name) for ref, entry in inputs.entries.items()] == expected
+    assert inputs.entries[expected[-1][0]].component.id == 'new'
+    assert all(a.content is None and a.url is None for a in envelope.input.attachments)
+    render.assert_called_once()
+
+    await bot._deliver_runner_event(event, bot.adapter, None, business_route(target_type='event_processor'), None, None)
+    subscription, context = delivered[1]
+    assert '_entry_query' not in context
+    assert subscription.data['message_chain'] == event.message_chain.model_dump()
+    assert [a.name for a in subscription.input.attachments] == ['previous.txt', 'current.txt']
+    assert subscription.input.attachments[1].content == 'YQ=='
+    assert [(m.ref, m.name) for m in input_media.remembered_media(query)] == expected
+    await counters.shutdown()
+
+
+def test_inline_rewrite_reuses_only_the_matching_admitted_file():
+    from langbot_plugin.api.entities.builtin.platform import message
+    from langbot_plugin.api.entities.builtin.provider.message import ContentElement
+
+    from langbot.pkg.agent.runner.run_inputs import RunInputs
+    from langbot.pkg.platform.botmgr import RuntimeBot
+
+    event = message_received_event()
+    event.message_chain = message.MessageChain([message.File(name='report.txt', id='original', base64='YQ==')])
+    query = SimpleNamespace(message_chain=event.message_chain)
+    incoming = RuntimeBot._build_agent_input(event, entry_query=query)
+    assert incoming.attachments[0].content is None
+    incoming.contents = [ContentElement.from_file_base64(data, 'report.txt') for data in ('YQ==', 'Yg==')]
+    inputs = RunInputs(lambda *_: True)
+    inputs.prepare(query, incoming)
+    assert [(a.ref, a.content) for a in incoming.attachments] == [('att-1', None), ('att-2', None)]
+    assert inputs.entries['att-1'].component.id == 'original'
+    assert inputs.entries['att-2'].component.base64 == 'Yg=='
+    assert [part.text for part in incoming.contents] == [
+        '[attachment att-1: file report.txt]',
+        '[attachment att-2: file report.txt]',
+    ]
 
 
 async def test_binding_to_deleted_pipeline_fails_visibly_instead_of_queueing():

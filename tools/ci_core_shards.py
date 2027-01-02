@@ -15,9 +15,9 @@ TOMBSTONE = 'tests/integration/plugin/test_tombstone.py'
 
 
 def shard_for(nodeid: str) -> str:
-    if nodeid.startswith('tests/unit_tests/api/'):
+    if nodeid.startswith(('tests/unit_tests/api/', 'tests/unit_tests/box/')):
         return 'api'
-    if nodeid.startswith(('tests/unit_tests/agent/', 'tests/unit_tests/box/', 'tests/unit_tests/schedule/')):
+    if nodeid.startswith(('tests/unit_tests/agent/', 'tests/unit_tests/schedule/')):
         return 'runner'
     # Include smoke, tombstone and any newly added paths by default.
     return 'rest'

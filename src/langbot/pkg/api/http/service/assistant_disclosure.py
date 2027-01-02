@@ -323,9 +323,7 @@ def _catalog_summary(operation_id: str, resource: Any) -> Any:
         for item in resource:
             if not callable_model(item):
                 continue
-            model = {
-                key: item[key] for key in ('uuid', 'name', 'description', 'abilities', 'provider_uuid') if key in item
-            }
+            model = {key: item[key] for key in ('uuid', 'name', 'description', 'provider_uuid') if key in item}
             provider = item.get('provider')
             if isinstance(provider, dict):
                 model['provider_name'] = provider.get('name')

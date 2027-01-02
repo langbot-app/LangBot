@@ -17,7 +17,6 @@ import {
 } from '@/components/ui/tooltip';
 import { useTranslation } from 'react-i18next';
 import { ExtraArg, ModelType } from '../types';
-import { emptyJson, parseJsonExtraArg } from '../extra-args';
 
 interface ExtraArgsEditorProps {
   args: ExtraArg[];
@@ -49,18 +48,29 @@ export default function ExtraArgsEditor({
   ) => {
     const newArgs = [...args];
     newArgs[index] = { ...newArgs[index], [field]: value };
-    if (field === 'type' && (value === 'object' || value === 'array')) {
-      const previous = args[index].type;
-      const raw = args[index].value.trim();
-      if (
-        !raw ||
-        ((previous === 'object' || previous === 'array') &&
-          raw === emptyJson[previous])
-      ) {
-        newArgs[index].value = emptyJson[value];
-      }
+    // When switching to object type, seed an empty JSON object so the textarea
+    // doesn't start with an unparseable empty string.
+    if (
+      field === 'type' &&
+      value === 'object' &&
+      !newArgs[index].value.trim()
+    ) {
+      newArgs[index].value = '{}';
     }
     onChange(newArgs);
+  };
+
+  const isInvalidJson = (raw: string, objectOnly: boolean) => {
+    if (!raw.trim()) return false;
+    try {
+      const parsed = JSON.parse(raw);
+      return (
+        objectOnly &&
+        (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed))
+      );
+    } catch {
+      return true;
+    }
   };
 
   return (
@@ -104,10 +114,9 @@ export default function ExtraArgsEditor({
         <p className="text-sm text-muted-foreground">{t('common.none')}</p>
       ) : (
         args.map((arg, index) => {
-          const { type } = arg;
-          const isJson = type === 'object' || type === 'array';
+          const isJson = arg.type === 'object' || arg.type === 'json';
           const jsonError =
-            isJson && parseJsonExtraArg(type, arg.value) === undefined;
+            isJson && isInvalidJson(arg.value, arg.type === 'object');
           return (
             <div key={index} className="space-y-1">
               <div className="flex gap-2 items-start">
@@ -133,7 +142,7 @@ export default function ExtraArgsEditor({
                       {t('models.boolean')}
                     </SelectItem>
                     <SelectItem value="object">{t('models.object')}</SelectItem>
-                    <SelectItem value="array">{t('models.array')}</SelectItem>
+                    <SelectItem value="json">JSON</SelectItem>
                   </SelectContent>
                 </Select>
                 {!isJson && (
@@ -161,11 +170,7 @@ export default function ExtraArgsEditor({
               </div>
               {isJson && (
                 <Textarea
-                  placeholder={
-                    type === 'array'
-                      ? t('models.arrayJsonPlaceholder')
-                      : t('models.objectJsonPlaceholder')
-                  }
+                  placeholder={t('models.objectJsonPlaceholder')}
                   value={arg.value}
                   className={`w-full font-mono text-xs min-h-[96px] resize-y ${
                     jsonError ? 'border-destructive' : ''
@@ -177,9 +182,11 @@ export default function ExtraArgsEditor({
               )}
               {jsonError && (
                 <p className="text-xs text-destructive pl-1">
-                  {type === 'array'
-                    ? t('models.invalidJsonArray')
-                    : t('models.invalidJsonObject')}
+                  {t(
+                    arg.type === 'object'
+                      ? 'models.invalidJsonObject'
+                      : 'workflows.platform.invalidJson',
+                  )}
                 </p>
               )}
             </div>

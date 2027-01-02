@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock
 import pytest
 from langbot_plugin.api.agent_tools import local_outputs
 from langbot_plugin.api.entities.builtin.provider.message import Message, MessageChunk
-from langbot_plugin.api.entities.builtin.runner import InputAttachment, RunnerResult
+from langbot_plugin.api.entities.builtin.runner import InputAttachment, RunnerResult, ToolResource
 
 ROOT = Path(__file__).resolve().parents[1] / "codex-agent"
 
@@ -26,14 +26,23 @@ def native(monkeypatch):
     return local_outputs
 
 
-def context(automatic=True):
-    return SimpleNamespace(
-        run_id="run-a",
-        context=SimpleNamespace(available_apis=SimpleNamespace(run_outputs=True)),
-        resources=SimpleNamespace(tools=[SimpleNamespace(tool_name="event_reply", operations=["call"])]),
-        delivery=SimpleNamespace(automatic_reply=automatic, reply_target={"target_id": "group"}),
+def local_runner(tmp_path, *, automatic=True, granted=True, **options):
+    from tests.test_plugin_layout import _native_ctx
+
+    module = importlib.import_module("pkg.native_cli")
+    runner = module.NativeCodexRunner()
+    ctx = _native_ctx({"location": "local", "workspace": str(tmp_path), **options})
+    ctx.delivery.automatic_reply = automatic
+    ctx.delivery.reply_target = {"target_type": "group", "target_id": "here"}
+    ctx.resources.tools = [ToolResource(tool_name="event_reply", tool_type="platform", operations=["call"])]
+    ctx.context.available_apis.run_outputs = ctx.context.available_apis.output_reply = granted
+    api = SimpleNamespace(
+        register_run_output=AsyncMock(return_value=SimpleNamespace(id="output-1")),
         reply_files=AsyncMock(),
+        commit_run_files=AsyncMock(),
     )
+    runner.get_run_api = lambda _: api
+    return runner, ctx, api
 
 
 @pytest.mark.asyncio
@@ -43,31 +52,32 @@ async def test_selection_is_private_bounded_and_idempotent(native, tmp_path, mon
 
     monkeypatch.setattr(native.mimetypes, "guess_type", no_xlsx_association)
     api = SimpleNamespace(register_run_output=AsyncMock(return_value=SimpleNamespace(id="A")))
-    ctx = context()
+    run_id = "run-a"
     with native.LocalOutputs.open(tmp_path) as a, native.LocalOutputs.open(tmp_path) as b:
         assert a.path != b.path
         (b.path / "result.xlsx").write_bytes(b"other run")
         assert not (a.path / "result.xlsx").exists()
         with pytest.raises(OSError):
-            await a.register(api, ctx.run_id, "result.xlsx")
+            await a.register(api, run_id, "result.xlsx")
         (a.path / "result.xlsx").write_bytes(b"this run")
         api.register_run_output.side_effect = [TimeoutError("lost reply"), SimpleNamespace(id="A")]
         with pytest.raises(TimeoutError):
-            await a.register(api, ctx.run_id, "result.xlsx")
-        assert await asyncio.gather(
-            a.register(api, ctx.run_id, "result.xlsx"), a.register(api, ctx.run_id, "result.xlsx")
-        ) == ["A", "A"]
+            await a.register(api, run_id, "result.xlsx")
+        assert await asyncio.gather(a.register(api, run_id, "result.xlsx"), a.register(api, run_id, "result.xlsx")) == [
+            "A",
+            "A",
+        ]
         first, retry = api.register_run_output.await_args_list
         assert first == retry and first.args == ("result.xlsx", b"this run")
         assert first.kwargs["mime_type"] == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         assert a.file_ids == ["A"] and b.file_ids == []
         (a.path / "result.xlsx").write_bytes(b"changed after selection")
         with pytest.raises(ValueError, match="changed"):
-            await a.register(api, ctx.run_id, "result.xlsx")
+            await a.register(api, run_id, "result.xlsx")
         with (a.path / "oversize").open("wb") as output:
             output.truncate(10 * 1024 * 1024 + 1)
         with pytest.raises(ValueError):
-            await a.register(api, ctx.run_id, "oversize")
+            await a.register(api, run_id, "oversize")
         assert api.register_run_output.await_count == 2
     assert not a.path.exists() and not b.path.exists()
 
@@ -105,64 +115,82 @@ async def test_only_single_regular_files_are_selected(native, tmp_path):
 @pytest.mark.parametrize("streaming", [False, True])
 @pytest.mark.parametrize("automatic", [False, True])
 async def test_success_uses_one_delivery_path(native, tmp_path, automatic, streaming):
-    ctx = context(automatic)
-    api = SimpleNamespace(register_run_output=AsyncMock(return_value=SimpleNamespace(id="output-1")))
-    with native.LocalOutputs.open(tmp_path) as output:
+    runner, ctx, api = local_runner(tmp_path, automatic=automatic)
+
+    async def turn(ctx, config, prompt, session_id):
+        output = config["_local_outputs"]
         (output.path / "report.txt").write_text("report")
         await output.register(api, ctx.run_id, "report.txt")
-
-        async def events():
-            if streaming:
-                yield RunnerResult.message_delta(
-                    ctx.run_id, MessageChunk(role="assistant", content="done", all_content="done", is_final=True)
-                )
-            else:
-                yield RunnerResult.message_completed(ctx.run_id, Message(role="assistant", content="done"))
-            yield RunnerResult.run_completed(ctx.run_id, finish_reason="stop", sequence=9)
-
-        frames = [f async for f in output.finish(ctx, events())]
-        assert frames[-1].type == "run.completed"
-        attached = [f for f in frames if f.data.get("file_ids")]
-        if automatic:
-            assert len(attached) == 1 and attached[0].data["file_ids"] == ["output-1"]
-            assert attached[0].data["message"]["content"] == "done"
-            ctx.reply_files.assert_not_awaited()
+        if streaming:
+            yield RunnerResult.message_delta(
+                ctx.run_id, MessageChunk(role="assistant", content="done", all_content="done", is_final=True)
+            )
         else:
-            assert not attached
-            ctx.reply_files.assert_awaited_once_with(["output-1"])
+            yield RunnerResult.message_completed(ctx.run_id, Message(role="assistant", content="done"))
+        api.reply_files.assert_not_awaited()
+        yield RunnerResult.run_completed(ctx.run_id, finish_reason="stop", sequence=9)
+
+    runner._run_local_or_ssh = turn
+    frames = [f async for f in runner.invoke(ctx)]
+    assert frames[-1].type == "run.completed"
+    assert not list(tmp_path.glob(".langbot-output-*"))
+    attached = [f for f in frames if f.data.get("file_ids")]
+    if automatic:
+        assert len(attached) == 1 and attached[0].data["file_ids"] == ["output-1"]
+        assert attached[0].data["message"]["content"] == "done"
+        api.reply_files.assert_not_awaited()
+    else:
+        assert not attached
+        api.reply_files.assert_awaited_once_with(["output-1"])
+    api.commit_run_files.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_failed_turn_and_failed_reply(native, tmp_path):
-    ctx = context(automatic=False)
-    api = SimpleNamespace(register_run_output=AsyncMock(return_value=SimpleNamespace(id="output-1")))
+@pytest.mark.parametrize("turn_failed", [True, False])
+async def test_failed_turn_and_failed_reply(native, tmp_path, turn_failed):
+    runner, ctx, api = local_runner(tmp_path, automatic=False)
+    api.reply_files.side_effect = TimeoutError()
 
-    async def failed():
-        yield RunnerResult.run_failed(ctx.run_id, error="cancelled", code="cancelled", retryable=False)
-
-    async def succeeded():
-        yield RunnerResult.run_completed(ctx.run_id, finish_reason="stop")
-
-    with native.LocalOutputs.open(tmp_path) as output:
+    async def turn(ctx, config, prompt, session_id):
+        output = config["_local_outputs"]
         (output.path / "report.txt").write_text("report")
         await output.register(api, ctx.run_id, "report.txt")
-        assert [event.type async for event in output.finish(ctx, failed())] == ["run.failed"]
-        ctx.reply_files.assert_not_awaited()
-        ctx.reply_files.side_effect = TimeoutError()
-        (result,) = [event async for event in output.finish(ctx, succeeded(), error_prefix="codex")]
-        assert result.type == "run.failed" and result.data["code"] == "codex.output_delivery_unconfirmed"
-        ctx.reply_files.assert_awaited_once_with(["output-1"])
+        if turn_failed:
+            yield RunnerResult.run_failed(ctx.run_id, error="cancelled", code="cancelled", retryable=False)
+        else:
+            yield RunnerResult.run_completed(ctx.run_id, finish_reason="stop")
+
+    runner._run_local_or_ssh = turn
+    (result,) = [event async for event in runner.invoke(ctx)]
+    assert result.type == "run.failed"
+    if turn_failed:
+        api.reply_files.assert_not_awaited()
+    else:
+        assert result.data["code"] == "codex.output_delivery_unconfirmed"
+        api.reply_files.assert_awaited_once_with(["output-1"])
+    assert not list(tmp_path.glob(".langbot-output-*"))
 
 
-def test_visibility_requires_run_output_capability_and_delivery(native):
-    ctx = context(False)
-    assert native.LocalOutputs.available(ctx)
-    ctx.delivery.reply_target = None
-    assert not native.LocalOutputs.available(ctx)
-    ctx.delivery.automatic_reply = True
-    assert native.LocalOutputs.available(ctx)
-    ctx.context.available_apis = SimpleNamespace()
-    assert not native.LocalOutputs.available(ctx)
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "automatic,target,granted,expected",
+    [(False, True, True, True), (False, False, True, False), (True, False, True, True), (True, False, False, False)],
+)
+async def test_visibility_requires_run_output_capability_and_delivery(
+    native, tmp_path, automatic, target, granted, expected
+):
+    runner, ctx, api = local_runner(tmp_path, automatic=automatic, granted=granted)
+    if not target:
+        ctx.delivery.reply_target = None
+
+    async def turn(ctx, config, prompt, session_id):
+        assert ("_local_outputs" in config) is expected
+        yield RunnerResult.run_completed(ctx.run_id)
+
+    runner._run_local_or_ssh = turn
+    assert [f.type async for f in runner.invoke(ctx)] == ["run.completed"]
+    api.reply_files.assert_not_awaited()
+    assert not list(tmp_path.glob(".langbot-output-*"))
 
 
 @pytest.mark.asyncio
@@ -178,17 +206,10 @@ def test_visibility_requires_run_output_capability_and_delivery(native):
     ],
 )
 async def test_local_output_defaults_and_grants(native, tmp_path, monkeypatch, flag, assets, capability, expected):
-    from tests.test_plugin_layout import _native_ctx
-
-    module = importlib.import_module("pkg.native_cli")
-    runner = object.__new__(module.NativeCodexRunner)
-    runner.get_plugin_config = lambda: {}
-    config = {"location": "local", "workspace": str(tmp_path), "langbot-assets-enabled": assets}
+    config = {"langbot-assets-enabled": assets}
     if flag is not None:
         config["local-output-files-enabled"] = flag
-    ctx = _native_ctx(config)
-    ctx.delivery.automatic_reply = True
-    object.__setattr__(ctx.context.available_apis, "run_outputs", capability)
+    runner, ctx, _ = local_runner(tmp_path, granted=capability, **config)
     seen = []
 
     async def turn(ctx, config, prompt, session_id):
@@ -201,7 +222,7 @@ async def test_local_output_defaults_and_grants(native, tmp_path, monkeypatch, f
         yield RunnerResult.run_completed(ctx.run_id, finish_reason="stop")
 
     monkeypatch.setattr(runner, "_run_local_or_ssh", turn)
-    frames = [result async for result in runner.run(ctx)]
+    frames = [result async for result in runner.invoke(ctx)]
     assert frames[-1].type == "run.completed" and seen == [expected]
     assert not list(tmp_path.glob(".langbot-output-*"))
 
@@ -227,14 +248,14 @@ async def test_file_only_codex_completion(native, tmp_path, streaming, selected)
     from tests.test_codex_session_prompt import FAKE_APP_SERVER
 
     module = importlib.import_module("pkg.native_cli")
-    ctx = context()
-    ctx.runtime = SimpleNamespace(metadata={})
+    runner, ctx, api = local_runner(tmp_path)
     # A cleanly completed native turn with no assistant text.
     server = FAKE_APP_SERVER.replace('"text": "ok"', '"text": ""')
-    with native.LocalOutputs.open(tmp_path) as output:
+
+    async def turn(ctx, config, prompt, session_id):
+        output = config["_local_outputs"]
         if selected:
             (output.path / "summary.xlsx").write_bytes(b"spreadsheet")
-            api = SimpleNamespace(register_run_output=AsyncMock(return_value=SimpleNamespace(id="local-file")))
             await output.register(api, ctx.run_id, "summary.xlsx")
         events = module._run_cli_process(
             ctx,
@@ -247,18 +268,22 @@ async def test_file_only_codex_completion(native, tmp_path, streaming, selected)
             resume_session_id="",
             prompt="return the file",
             agent_cwd=str(tmp_path),
-            has_registered_outputs=lambda: bool(output.registered),
+            has_registered_outputs=lambda: bool(output.file_ids),
         )
-        frames = [frame async for frame in output.finish(ctx, events)]
-        messages = [frame for frame in frames if frame.type in ("message.completed", "message.delta")]
-        if selected:
-            assert frames[-1].type == "run.completed"
-            assert len(messages) == 1
-            assert messages[0].data["file_ids"] == ["local-file"]
-            assert messages[0].data["message"]["content"] == ""
-        else:
-            assert frames[-1].type == "run.failed" and frames[-1].data["code"] == "codex.empty_response"
-            assert not messages
+        async for frame in events:
+            yield frame
+
+    runner._run_local_or_ssh = turn
+    frames = [frame async for frame in runner.invoke(ctx)]
+    messages = [frame for frame in frames if frame.type in ("message.completed", "message.delta")]
+    if selected:
+        assert frames[-1].type == "run.completed"
+        assert len(messages) == 1
+        assert messages[0].data["file_ids"] == ["output-1"]
+        assert messages[0].data["message"]["content"] == ""
+    else:
+        assert frames[-1].type == "run.failed" and frames[-1].data["code"] == "codex.empty_response"
+        assert not messages
 
 
 @pytest.mark.parametrize(

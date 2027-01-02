@@ -26,7 +26,8 @@ def select(args):
     if args.explore:
         group = args.explore
         if group == 'rotate':
-            group = ('LA', 'RAG', 'SCH', 'MSG')[datetime.now(timezone.utc).date().toordinal() % 4]
+            groups = ('LA', 'RAG', 'SCH', 'MSG', 'CORE', 'VDB')
+            group = groups[datetime.now(timezone.utc).date().toordinal() % len(groups)]
         controls = explore(controls, group, args.seed, args.limit)
     if not args.base and not controls:
         raise ValueError('No controls selected')
@@ -95,7 +96,9 @@ def main(argv=None):
     )
     mode.add_argument('--only', help='Comma-separated control IDs, for example S01,S07.')
     mode.add_argument('--daily', action='store_true', help='Run every fixed control.')
-    mode.add_argument('--explore', choices=['LA', 'RAG', 'SCH', 'MSG', 'rotate'], help='Sample AST changes separately.')
+    mode.add_argument(
+        '--explore', choices=['LA', 'RAG', 'SCH', 'MSG', 'CORE', 'VDB', 'rotate'], help='Sample AST changes separately.'
+    )
     parser.add_argument('--seed', default=datetime.now(timezone.utc).date().isoformat())
     parser.add_argument('--limit', type=int, default=12, help='Maximum number of exploratory mutations.')
     parser.add_argument('--list', action='store_true', help='Show the selected IDs without starting tests.')

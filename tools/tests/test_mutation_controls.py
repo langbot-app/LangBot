@@ -20,11 +20,23 @@ from tools.verify_junit import verify_report
 class SelectionTests(unittest.TestCase):
     def test_pilot_inventory_and_change_selection(self):
         rules, daily = invariant_plan()
-        expected = {f'{area}-{n:02d}' for area in ('LA', 'RAG', 'SCH', 'MSG') for n in range(1, 6)}
+        expected = {
+            *{f'{area}-{n:02d}' for area in ('LA', 'RAG', 'SCH', 'MSG') for n in range(1, 6)},
+            'CORE-01',
+            'CORE-02',
+            'CORE-03',
+            'VDB-01',
+            'VDB-02',
+            'MSG-06',
+            'MSG-07',
+        }
         self.assertEqual(set(rules), expected)
         self.assertEqual(
             {c['id'] for c in daily},
-            set('L06 L07 L08 L09 L10 L11 R02 R03 R09 R10 R11 R12 R13 S01 S02 S04 S07 P03 P04 P06 P08 P09'.split()),
+            set(
+                'L06 L07 L08 L09 L10 L11 R02 R03 R09 R10 R11 R12 R13 S01 S02 S04 S07 P03 P04 P06 P08 P09 '
+                'C01 C02 C03 C04 V01 V02 V03 V04 P10 P11 P12 P13'.split()
+            ),
         )
         for key, rule in rules.items():
             self.assertTrue(all(rule[field] for field in ('owner', 'rule', 'also_check', 'paths', 'tests')), key)
@@ -36,8 +48,14 @@ class SelectionTests(unittest.TestCase):
             ('plugins/Runner/LocalAgent/pkg/model_calling.py', {'L06', 'L07'}),
             ('plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/strategies/qa.py', {'R10'}),
             ('tests/unit_tests/platform/test_telegram_eba_adapter.py', {'P04'}),
+            ('src/langbot/pkg/core/taskmgr.py', {'C01'}),
+            ('src/langbot/pkg/vector/vdbs/valkey_search.py', {'V01'}),
+            ('src/langbot/pkg/platform/adapters/discord/adapter.py', {'P04', 'P08', 'P10'}),
             ('sdk/src/langbot_plugin/api/entities/builtin/provider/message.py', {'L06', 'L07', 'P04', 'R02', 'S01'}),
-            ('tools/contracts/mutation_controls.json', {'L06', 'L07', 'R02', 'R10', 'S01', 'S07', 'P04', 'P08'}),
+            (
+                'tools/contracts/mutation_controls.json',
+                {'L06', 'L07', 'R02', 'R10', 'S01', 'S07', 'P04', 'P08', 'C01', 'V01', 'P10'},
+            ),
             ('docs/en/intro.mdx', set()),
         ]:
             with self.subTest(path):

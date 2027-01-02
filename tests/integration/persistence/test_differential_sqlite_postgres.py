@@ -17,6 +17,7 @@ from langbot.pkg.agent.runner.run_ledger_store import RunLedgerStore
 from langbot.pkg.cloud import message_quota
 from langbot.pkg.entity.persistence.agent_run import AgentRun, AgentRunEvent
 from langbot.pkg.entity.persistence.base import Base
+from langbot.pkg.entity.persistence.bstorage import BinaryStorage
 from langbot.pkg.entity.persistence.execution_lease import ExecutionLeaseScope
 from langbot.pkg.entity.persistence.monitoring import MonitoringMessage
 from langbot.pkg.entity.persistence.schedule import ScheduledTask, ScheduledTaskRun
@@ -42,6 +43,7 @@ TABLES = [
     for model in (
         User,
         Workspace,
+        BinaryStorage,
         Usage,
         AgentRun,
         AgentRunEvent,
@@ -88,7 +90,7 @@ async def replay(engines, scenario, *args):
     for engine in engines:
         # Fresh committed state and Host caches even when Hypothesis shrinks a failure.
         async with engine.begin() as conn:
-            for model in (Usage, Workspace, AgentRunEvent, AgentRun, ExecutionLeaseScope):
+            for model in (BinaryStorage, Usage, Workspace, AgentRunEvent, AgentRun, ExecutionLeaseScope):
                 await conn.execute(sa.delete(model))
         with pytest.MonkeyPatch.context() as patch:
             clock = VirtualClock()
@@ -302,6 +304,38 @@ async def host_scopes(engine, patch, clock, first, renewal):
 @given(first=tenant, renewal=st.integers(1, execution_lease.LEASE_SECONDS - 1))
 async def test_host_scope_isolation(engines, first, renewal):
     await replay(engines, host_scopes, first, renewal)
+
+
+@pytest.mark.contract('differential_host_scopes')
+async def test_binary_storage_commits_in_the_selected_workspace(engines):
+    from types import SimpleNamespace
+
+    from langbot.pkg.api.application import capabilities
+    from langbot.pkg.api.context import ExecutionContext
+    from langbot.pkg.persistence.mgr import PersistenceManager, PersistenceMode
+
+    for engine in engines:
+        async with engine.begin() as conn:
+            await conn.execute(sa.delete(BinaryStorage))
+            await conn.execute(sa.delete(Workspace))
+            for ws in WORKSPACES:
+                await conn.execute(
+                    sa.insert(Workspace).values(
+                        uuid=ws, name=ws, slug=ws, instance_uuid='host', source='cloud_projection'
+                    )
+                )
+
+        ap = SimpleNamespace(instance_config=SimpleNamespace(data={}))
+        db = ap.persistence_mgr = PersistenceManager(ap, mode=PersistenceMode.CLOUD_RUNTIME)
+        db.db = SimpleNamespace(get_engine=lambda: engine)
+        key = ('plugin', 'author/plugin', 'settings')
+        for workspace, encoded in [(A, 'YQ=='), (B, 'Yg=='), (A, 'Yw==')]:
+            async with db.tenant_uow(workspace):
+                await capabilities.storage_set(ap, ExecutionContext('host', workspace, 1), *key, encoded)
+
+        async with engine.connect() as conn:
+            rows = (await conn.execute(sa.select(BinaryStorage.workspace_uuid, BinaryStorage.value))).all()
+        assert sorted(map(tuple, rows)) == sorted([(A, b'c'), (B, b'b')])
 
 
 async def quota(engine, patch, clock, limit, operations):

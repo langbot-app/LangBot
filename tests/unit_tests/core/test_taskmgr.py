@@ -1,114 +1,33 @@
 """Unit tests for core TaskContext, TaskWrapper, and AsyncTaskManager.
 
-Tests cover:
-- TaskContext initialization, state tracking, serialization
-- TaskWrapper ID generation, to_dict serialization
-- AsyncTaskManager task creation, stats, pruning
-
-Note: Uses import_isolation to break circular import chains.
+Tests exercise the real ``langbot.pkg.core.taskmgr`` module and
+``LifecycleControlScope`` enum directly with deterministic ``asyncio.Event``
+synchronization instead of fixed sleep delays or ``sys.modules`` reloading.
 """
 
 from __future__ import annotations
 
-import pytest
 import asyncio
 import contextvars
 import inspect
-import sys
-from unittest.mock import Mock, MagicMock, patch
-from contextlib import contextmanager
-from typing import Generator
+import json
+from unittest.mock import Mock, patch
+
+import pytest
+
+import langbot.pkg.core.taskmgr as taskmgr_module
+from langbot.pkg.api.application.contracts import ApplicationAPIError, ApplicationAPIException
+from langbot.pkg.api.authz import PermissionDeniedError
+from langbot.pkg.core.entities import LifecycleControlScope
+from langbot.pkg.core.errors import TaskCapacityError
+from langbot.pkg.core.taskmgr import AsyncTaskManager, TaskContext, TaskWrapper
+from langbot.pkg.utils.bounded_executor import current_blocking_work_scope
 
 
-class MockLifecycleControlScopeEnum:
-    """Mock enum value for LifecycleControlScope with .value attribute."""
-
-    def __init__(self, value: str):
-        self.value = value
-
-    def __repr__(self):
-        return f'LifecycleControlScope.{self.value.upper()}'
-
-
-class MockLifecycleControlScope:
-    """Mock enum for LifecycleControlScope."""
-
-    APPLICATION = MockLifecycleControlScopeEnum('application')
-    PLATFORM = MockLifecycleControlScopeEnum('platform')
-    PIPELINE = MockLifecycleControlScopeEnum('pipeline')
-    PLUGIN = MockLifecycleControlScopeEnum('plugin')
-
-
-@contextmanager
-def isolated_taskmgr_import() -> Generator[None, None, None]:
-    """Context manager to isolate circular imports for taskmgr testing."""
-    # Mock modules that cause circular imports
-    mock_entities = MagicMock()
-    mock_entities.LifecycleControlScope = MockLifecycleControlScope
-
-    mock_app = MagicMock()
-
-    mock_importutil = MagicMock()
-    mock_importutil.import_modules_in_pkg = lambda pkg: None
-    mock_importutil.import_modules_in_pkgs = lambda pkgs: None
-
-    mock_http_controller = MagicMock()
-
-    mock_rag_mgr = MagicMock()
-
-    mocks = {
-        'langbot.pkg.core.entities': mock_entities,
-        'langbot.pkg.core.app': mock_app,
-        'langbot.pkg.api.http.controller.main': mock_http_controller,
-        'langbot.pkg.rag.knowledge.kbmgr': mock_rag_mgr,
-        'langbot.pkg.utils.importutil': mock_importutil,
-    }
-
-    # Save original state
-    saved = {}
-    for name in mocks:
-        if name in sys.modules:
-            saved[name] = sys.modules[name]
-
-    # Clear taskmgr to force re-import
-    taskmgr_name = 'langbot.pkg.core.taskmgr'
-    if taskmgr_name in sys.modules:
-        saved[taskmgr_name] = sys.modules[taskmgr_name]
-
-    try:
-        # Apply mocks
-        for name, module in mocks.items():
-            sys.modules[name] = module
-
-        # Clear taskmgr
-        sys.modules.pop(taskmgr_name, None)
-
-        yield
-    finally:
-        # Restore
-        for name in mocks:
-            if name in saved:
-                sys.modules[name] = saved[name]
-            else:
-                sys.modules.pop(name, None)
-
-        if taskmgr_name in saved:
-            sys.modules[taskmgr_name] = saved[taskmgr_name]
-        else:
-            sys.modules.pop(taskmgr_name, None)
-
-
-def get_taskmgr_classes():
-    """Get TaskContext, TaskWrapper, AsyncTaskManager classes."""
-    with isolated_taskmgr_import():
-        from langbot.pkg.core.taskmgr import TaskContext, TaskWrapper, AsyncTaskManager
-
-        return TaskContext, TaskWrapper, AsyncTaskManager
-
-
-def create_mock_app():
-    """Create a mock Application for testing."""
+def create_mock_app(*, stopping: bool = False) -> Mock:
+    """Create a minimal Application stub for AsyncTaskManager tests."""
     mock_app = Mock()
+    mock_app.stopping = stopping
     mock_app.event_loop = asyncio.get_running_loop()
     mock_app.instance_config = Mock()
     mock_app.instance_config.data = {
@@ -118,15 +37,28 @@ def create_mock_app():
             }
         }
     }
+    mock_app.persistence_mgr = None
     return mock_app
+
+
+async def cancel_and_drain(*wrappers: TaskWrapper) -> None:
+    """Cancel wrappers and await their underlying tasks so no pending tasks leak."""
+    for wrapper in wrappers:
+        wrapper.cancel()
+    if wrappers:
+        await asyncio.gather(*(wrapper.task for wrapper in wrappers), return_exceptions=True)
+
+
+async def wait_for_event(gate: asyncio.Event) -> str:
+    """Block until *gate* is set, avoiding wall-clock sleep delays."""
+    await gate.wait()
+    return 'done'
 
 
 class TestTaskContext:
     """Tests for TaskContext class."""
 
     def test_init_default_values(self):
-        """Test that TaskContext initializes with default values."""
-        TaskContext, _, _ = get_taskmgr_classes()
         ctx = TaskContext()
 
         assert ctx.current_action == 'default'
@@ -134,16 +66,12 @@ class TestTaskContext:
         assert ctx.metadata == {}
 
     def test_set_current_action(self):
-        """Test setting current action."""
-        TaskContext, _, _ = get_taskmgr_classes()
         ctx = TaskContext()
 
         ctx.set_current_action('installing_plugin')
         assert ctx.current_action == 'installing_plugin'
 
     def test_trace_without_action(self):
-        """Test trace method without action override."""
-        TaskContext, _, _ = get_taskmgr_classes()
         ctx = TaskContext()
 
         ctx.trace('Starting process')
@@ -151,8 +79,6 @@ class TestTaskContext:
         assert ctx.current_action == 'default'
 
     def test_trace_with_action_override(self):
-        """Test trace method with action override."""
-        TaskContext, _, _ = get_taskmgr_classes()
         ctx = TaskContext()
 
         ctx.trace('Downloading', action='download')
@@ -160,8 +86,6 @@ class TestTaskContext:
         assert ctx.current_action == 'download'
 
     def test_trace_accumulates_logs(self):
-        """Test that trace accumulates log entries."""
-        TaskContext, _, _ = get_taskmgr_classes()
         ctx = TaskContext()
 
         ctx.trace('Step 1')
@@ -171,12 +95,23 @@ class TestTaskContext:
         assert 'Step 1' in ctx.log
         assert 'Step 2' in ctx.log
         assert 'Step 3' in ctx.log
-        # Each trace adds a newline
         assert ctx.log.count('\n') == 3
 
+    def test_trace_truncates_old_log_lines_beyond_max_log_chars(self):
+        ctx = TaskContext(max_log_chars=80)
+
+        ctx.trace('oldest-entry-that-should-be-dropped')
+        ctx.trace('middle-entry-that-should-be-dropped')
+        ctx.trace('latest-entry-kept')
+
+        assert ctx.log.startswith('[older task output truncated]\n'), (
+            'task log grew past max_log_chars without truncation'
+        )
+        assert 'latest-entry-kept' in ctx.log
+        assert 'oldest-entry-that-should-be-dropped' not in ctx.log
+        assert len(ctx.log) <= 80
+
     def test_to_dict_serialization(self):
-        """Test to_dict serialization."""
-        TaskContext, _, _ = get_taskmgr_classes()
         ctx = TaskContext()
         ctx.set_current_action('test_action')
         ctx.trace('Test message')
@@ -191,81 +126,80 @@ class TestTaskContext:
         assert result['metadata'] == {'key': 'value', 'count': 5, 'items': ['a', 'b', 'c']}
 
     def test_static_new_factory(self):
-        """Test TaskContext.new() factory method."""
-        TaskContext, _, _ = get_taskmgr_classes()
         ctx = TaskContext.new()
 
         assert isinstance(ctx, TaskContext)
         assert ctx.current_action == 'default'
 
-    def test_static_placeholder_singleton(self):
-        """Test TaskContext.placeholder() returns singleton."""
-        with isolated_taskmgr_import():
-            from langbot.pkg.core.taskmgr import TaskContext
+    def test_static_placeholder_singleton(self, monkeypatch):
+        monkeypatch.setattr(taskmgr_module, 'placeholder_context', None)
 
-            # Reset global placeholder
-            import langbot.pkg.core.taskmgr as taskmgr_module
+        ctx1 = TaskContext.placeholder()
+        ctx2 = TaskContext.placeholder()
 
-            taskmgr_module.placeholder_context = None
-
-            ctx1 = TaskContext.placeholder()
-            ctx2 = TaskContext.placeholder()
-
-            assert isinstance(ctx1, TaskContext)
-            assert ctx1 is ctx2
+        assert isinstance(ctx1, TaskContext)
+        assert ctx1 is ctx2
 
 
 class TestTaskWrapper:
     """Tests for TaskWrapper class."""
 
     @pytest.mark.asyncio
-    async def test_id_auto_increment(self):
-        """Test that task IDs auto-increment."""
-        TaskContext, TaskWrapper, _ = get_taskmgr_classes()
-
-        # Reset ID index
-        TaskWrapper._id_index = 0
-
+    async def test_id_auto_increment(self, monkeypatch):
+        monkeypatch.setattr(TaskWrapper, '_id_index', 0)
         mock_app = create_mock_app()
+        gate = asyncio.Event()
 
-        async def dummy_coro():
-            await asyncio.sleep(0.01)
-            return 'done'
-
-        wrapper1 = TaskWrapper(mock_app, dummy_coro())
-        wrapper2 = TaskWrapper(mock_app, dummy_coro())
-
-        assert wrapper1.id == 0
-        assert wrapper2.id == 1
-
-        # Clean up
-        wrapper1.cancel()
-        wrapper2.cancel()
+        wrapper1 = TaskWrapper(mock_app, wait_for_event(gate))
+        wrapper2 = TaskWrapper(mock_app, wait_for_event(gate))
+        try:
+            assert wrapper1.id == 0
+            assert wrapper2.id == 1
+        finally:
+            await cancel_and_drain(wrapper1, wrapper2)
 
     @pytest.mark.asyncio
     async def test_default_task_type_and_kind(self):
-        """Test default task_type and kind values."""
-        _, TaskWrapper, _ = get_taskmgr_classes()
         mock_app = create_mock_app()
 
         async def dummy_coro():
             return 'done'
 
         wrapper = TaskWrapper(mock_app, dummy_coro())
+        try:
+            assert wrapper.task_type == 'system'
+            assert wrapper.kind == 'system_task'
+            assert wrapper.scopes == [LifecycleControlScope.APPLICATION]
+            await wrapper.task
+        finally:
+            await cancel_and_drain(wrapper)
 
-        assert wrapper.task_type == 'system'
-        assert wrapper.kind == 'system_task'
+    @pytest.mark.asyncio
+    async def test_default_scopes_are_isolated_and_explicit_scopes_are_copied(self):
+        """Mutating one task wrapper scopes list must not bleed into other tasks."""
+        mock_app = create_mock_app()
+        gate = asyncio.Event()
+        caller_scopes = [LifecycleControlScope.PROVIDER]
 
-        wrapper.cancel()
+        first = TaskWrapper(mock_app, wait_for_event(gate))
+        first.scopes.append(LifecycleControlScope.PLATFORM)
+
+        second = TaskWrapper(mock_app, wait_for_event(gate))
+        explicit = TaskWrapper(mock_app, wait_for_event(gate), scopes=caller_scopes)
+        empty = TaskWrapper(mock_app, wait_for_event(gate), scopes=[])
+        caller_scopes.append(LifecycleControlScope.PLUGIN)
+
+        try:
+            assert second.scopes == [LifecycleControlScope.APPLICATION]
+            assert second.scopes is not first.scopes
+            assert explicit.scopes == [LifecycleControlScope.PROVIDER]
+            assert empty.scopes == []
+        finally:
+            await cancel_and_drain(first, second, explicit, empty)
 
     @pytest.mark.asyncio
     async def test_workspace_task_sets_blocking_work_scope(self):
         """Detached tasks recover tenant fairness from durable ownership."""
-        _, TaskWrapper, _ = get_taskmgr_classes()
-        from langbot.pkg.utils.bounded_executor import (
-            current_blocking_work_scope,
-        )
-
         mock_app = create_mock_app()
 
         async def read_scope():
@@ -282,8 +216,6 @@ class TestTaskWrapper:
 
     @pytest.mark.asyncio
     async def test_to_dict_serialization(self):
-        """Test TaskWrapper.to_dict serialization."""
-        _, TaskWrapper, _ = get_taskmgr_classes()
         mock_app = create_mock_app()
 
         async def immediate_coro():
@@ -296,43 +228,35 @@ class TestTaskWrapper:
             label='Test Task',
         )
 
-        # Wait for task to complete
         await wrapper.task
-
         result = wrapper.to_dict()
 
         assert result['name'] == 'test_task'
         assert result['label'] == 'Test Task'
         assert result['task_type'] == 'system'
-        assert result['runtime']['done'] == True
+        assert result['scopes'] == ['application']
+        assert result['runtime']['done'] is True
         assert result['runtime']['result'] == 'result'
 
     @pytest.mark.asyncio
     async def test_to_dict_with_exception(self):
-        """Test TaskWrapper.to_dict when task has exception."""
-        _, TaskWrapper, _ = get_taskmgr_classes()
         mock_app = create_mock_app()
 
         async def failing_coro():
             raise ValueError('Test error')
 
         wrapper = TaskWrapper(mock_app, failing_coro())
-
-        # Wait for task to complete
-        try:
+        with pytest.raises(ValueError, match='Test error'):
             await wrapper.task
-        except ValueError:
-            pass
 
         result = wrapper.to_dict()
 
-        assert result['runtime']['done'] == True
+        assert result['runtime']['done'] is True
         assert result['runtime']['exception'] == 'Test error'
-        assert 'exception_traceback' in result['runtime']
+        assert 'Test error' in result['runtime']['exception_traceback']
 
     @pytest.mark.asyncio
     async def test_public_dict_has_stable_success_projection(self):
-        _, TaskWrapper, _ = get_taskmgr_classes()
         mock_app = create_mock_app()
 
         async def successful_coro():
@@ -357,48 +281,98 @@ class TestTaskWrapper:
         assert 'traceback' not in str(result).lower()
 
     @pytest.mark.asyncio
+    async def test_public_dict_covers_running_cancelled_and_pending_confirmation(self):
+        mock_app = create_mock_app()
+        gate = asyncio.Event()
+        ctx = TaskContext()
+        ctx.metadata['pending_permission_confirmation'] = True
+
+        wrapper = TaskWrapper(mock_app, wait_for_event(gate), context=ctx)
+        try:
+            running_view = wrapper.to_public_dict()
+            assert running_view['status'] == 'running'
+            assert running_view['error'] is None
+            assert running_view['result'] is None
+            assert running_view['pending_permission_confirmation'] is True
+
+            await cancel_and_drain(wrapper)
+            cancelled_view = wrapper.to_public_dict()
+            assert cancelled_view['status'] == 'cancelled'
+            assert cancelled_view['error']['type'] == 'task_cancelled'
+            assert cancelled_view['result'] is None
+        finally:
+            await cancel_and_drain(wrapper)
+
+    @pytest.mark.asyncio
     async def test_public_dict_hides_exception_traceback(self):
-        _, TaskWrapper, _ = get_taskmgr_classes()
         mock_app = create_mock_app()
 
         async def failing_coro():
             raise ValueError('private failure')
 
         wrapper = TaskWrapper(mock_app, failing_coro())
-        try:
+        with pytest.raises(ValueError):
             await wrapper.task
-        except ValueError:
-            # Expected failure: task must complete in failed state for public serialization checks.
-            pass
 
         result = wrapper.to_public_dict()
 
         assert result['status'] == 'failed'
-        assert result['error'] == {'type': 'task_failed', 'message': 'Task execution failed'}
+        assert result['error'] == {'type': 'task_failed', 'message': 'Task execution failed'}, (
+            'public task projection leaked raw exception text'
+        )
         assert 'runtime' not in result
         assert 'traceback' not in str(result).lower()
 
     @pytest.mark.asyncio
-    async def test_public_dict_preserves_permission_failure_code_without_details(self):
-        from langbot.pkg.api.application.contracts import ApplicationAPIError, ApplicationAPIException
-
-        _, TaskWrapper, _ = get_taskmgr_classes()
-
-        async def failing_coro():
+    async def test_public_dict_preserves_permission_and_version_incompatibility_codes(self):
+        async def api_denied_coro():
             raise ApplicationAPIException(
                 ApplicationAPIError('permission_denied', 'private failure', 403, {'internal': 'private detail'})
             )
 
-        wrapper = TaskWrapper(create_mock_app(), failing_coro())
+        denied_wrapper = TaskWrapper(create_mock_app(), api_denied_coro())
         with pytest.raises(ApplicationAPIException):
-            await wrapper.task
-        result = wrapper.to_public_dict()
-        assert result['error']['code'] == 'permission_denied'
-        assert 'private' not in str(result)
+            await denied_wrapper.task
+        denied_result = denied_wrapper.to_public_dict()
+        assert denied_result['error']['code'] == 'permission_denied'
+        assert 'private' not in str(denied_result)
+
+        async def authz_denied_coro():
+            raise PermissionDeniedError('workspace.secret_admin_perm')
+
+        authz_wrapper = TaskWrapper(create_mock_app(), authz_denied_coro())
+        with pytest.raises(PermissionDeniedError):
+            await authz_wrapper.task
+        authz_result = authz_wrapper.to_public_dict()
+        assert authz_result['status'] == 'failed'
+        assert authz_result['error']['code'] == 'permission_denied'
+        assert 'workspace.secret_admin_perm' not in str(authz_result)
+
+        async def incompatible_coro():
+            raise ApplicationAPIException(
+                ApplicationAPIError(
+                    'plugin_incompatible_langbot_version',
+                    'Requires LangBot >= 5.0',
+                    400,
+                    {'required': '>=5.0'},
+                )
+            )
+
+        incompat_wrapper = TaskWrapper(create_mock_app(), incompatible_coro())
+        with pytest.raises(ApplicationAPIException):
+            await incompat_wrapper.task
+        incompat_public = incompat_wrapper.to_public_dict()
+        assert incompat_public['error']['code'] == 'plugin_incompatible_langbot_version'
+        assert incompat_public['error']['details'] == {'required': '>=5.0'}
+        assert incompat_public['error']['message'] == 'Requires LangBot >= 5.0'
+        incompat_internal = incompat_wrapper.to_dict()
+        assert incompat_internal['runtime']['error'] == {
+            'code': 'plugin_incompatible_langbot_version',
+            'details': {'required': '>=5.0'},
+        }
 
     @pytest.mark.asyncio
     async def test_public_dict_does_not_change_success_when_result_is_not_json_serializable(self):
-        _, TaskWrapper, _ = get_taskmgr_classes()
         mock_app = create_mock_app()
 
         async def successful_coro():
@@ -415,41 +389,68 @@ class TestTaskWrapper:
 
     @pytest.mark.asyncio
     async def test_cancel_task(self):
-        """Test cancel method cancels the asyncio task."""
-        _, TaskWrapper, _ = get_taskmgr_classes()
         mock_app = create_mock_app()
+        gate = asyncio.Event()
 
-        async def long_coro():
-            await asyncio.sleep(10)
-            return 'done'
-
-        wrapper = TaskWrapper(mock_app, long_coro())
-
-        # Task should be running
+        wrapper = TaskWrapper(mock_app, wait_for_event(gate))
         assert not wrapper.task.done()
 
-        wrapper.cancel()
-
-        # Give it a moment to be cancelled
-        await asyncio.sleep(0.01)
+        await cancel_and_drain(wrapper)
 
         assert wrapper.task.done()
         assert wrapper.task.cancelled()
 
     @pytest.mark.asyncio
+    async def test_shutdown_cancel_is_idempotent_across_overlapping_scopes(self):
+        """Repeated shutdown cancellation across scopes must not interrupt async cleanup."""
+        mock_app = create_mock_app(stopping=True)
+        manager = AsyncTaskManager(mock_app)
+        started = asyncio.Event()
+        cleanup_entered = asyncio.Event()
+        allow_cleanup_finish = asyncio.Event()
+        cleanup_completed = False
+        cleanup_interrupted = False
+
+        async def query_with_cleanup():
+            nonlocal cleanup_completed, cleanup_interrupted
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cleanup_entered.set()
+                try:
+                    await allow_cleanup_finish.wait()
+                    cleanup_completed = True
+                except asyncio.CancelledError:
+                    cleanup_interrupted = True
+                raise
+
+        wrapper = manager.create_task(
+            query_with_cleanup(),
+            scopes=[LifecycleControlScope.APPLICATION, LifecycleControlScope.PLATFORM],
+        )
+        await started.wait()
+
+        manager.cancel_by_scope(LifecycleControlScope.APPLICATION)
+        await cleanup_entered.wait()
+        # Second scope cancellation during shutdown must not deliver a duplicate cancel.
+        manager.cancel_by_scope(LifecycleControlScope.PLATFORM)
+        await asyncio.sleep(0)
+        allow_cleanup_finish.set()
+        await asyncio.gather(wrapper.task, return_exceptions=True)
+
+        assert cleanup_completed is True, 'duplicate shutdown cancellation interrupted async cleanup'
+        assert cleanup_interrupted is False
+        assert wrapper.task.cancelled()
+
+    @pytest.mark.asyncio
     async def test_to_dict_handles_cancelled_task_and_non_serializable_result(self):
         """to_dict must not leak CancelledError or non-JSON results to HTTP callers."""
-        import json
-
-        _, TaskWrapper, _ = get_taskmgr_classes()
         mock_app = create_mock_app()
+        gate = asyncio.Event()
 
-        async def long_coro():
-            await asyncio.sleep(10)
-
-        cancelled_wrapper = TaskWrapper(mock_app, long_coro())
-        cancelled_wrapper.cancel()
-        await asyncio.sleep(0.01)
+        cancelled_wrapper = TaskWrapper(mock_app, wait_for_event(gate))
+        await cancel_and_drain(cancelled_wrapper)
 
         cancelled_payload = cancelled_wrapper.to_dict()
         assert cancelled_payload['runtime']['done'] is True
@@ -475,11 +476,11 @@ class TestAsyncTaskManager:
 
     @pytest.mark.asyncio
     async def test_completed_retention_keeps_newest_tasks_and_running_task(self):
-        _, _, AsyncTaskManager = get_taskmgr_classes()
         mock_app = create_mock_app()
         mock_app.instance_config.data['system']['task_retention']['completed_limit'] = 2
         manager = AsyncTaskManager(mock_app)
-        running = manager.create_task(asyncio.Event().wait())
+        gate = asyncio.Event()
+        running = manager.create_task(wait_for_event(gate))
 
         async def immediate_coro():
             return 'done'
@@ -493,33 +494,55 @@ class TestAsyncTaskManager:
             await newest.task
             assert manager.tasks == [running, completed[1], newest]
         finally:
-            running.cancel()
-            await asyncio.gather(running.task, return_exceptions=True)
+            await cancel_and_drain(running)
 
     @pytest.mark.asyncio
-    async def test_create_task_adds_to_list(self):
-        """Test that create_task adds task to tasks list."""
-        _, _, AsyncTaskManager = get_taskmgr_classes()
+    async def test_create_task_adds_to_list_and_isolates_default_scopes(self):
         mock_app = create_mock_app()
-
         manager = AsyncTaskManager(mock_app)
+        gate = asyncio.Event()
 
-        async def dummy_coro():
-            await asyncio.sleep(0.01)
-            return 'done'
+        w1 = manager.create_task(wait_for_event(gate))
+        w1.scopes.append(LifecycleControlScope.PLATFORM)
+        w2 = manager.create_task(wait_for_event(gate))
+        u1 = manager.create_user_task(wait_for_event(gate))
+        u1.scopes.append(LifecycleControlScope.PLUGIN)
+        u2 = manager.create_user_task(wait_for_event(gate))
 
-        wrapper = manager.create_task(dummy_coro())
+        try:
+            assert [w1, w2, u1, u2] == manager.tasks
+            assert w2.scopes == [LifecycleControlScope.APPLICATION]
+            assert u2.scopes == [LifecycleControlScope.APPLICATION]
 
-        assert wrapper in manager.tasks
-        assert len(manager.tasks) == 1
+            manager.cancel_by_scope(LifecycleControlScope.PLATFORM)
+            await asyncio.gather(w1.task, return_exceptions=True)
+            assert w1.task.cancelled()
+            assert not w2.task.done()
+            assert not u2.task.done()
+        finally:
+            await cancel_and_drain(w1, w2, u1, u2)
 
-        wrapper.cancel()
+    @pytest.mark.asyncio
+    async def test_create_task_enforces_log_limit_on_supplied_context(self):
+        mock_app = create_mock_app()
+        mock_app.instance_config.data['system']['task_retention']['max_log_chars'] = 24
+        manager = AsyncTaskManager(mock_app)
+        ctx = TaskContext()
+        ctx.log = '0123456789abcdefghijklmnopqrstuvwxyz'
+
+        async def done_coro():
+            return 'ok'
+
+        wrapper = manager.create_task(done_coro(), context=ctx)
+        await wrapper.task
+
+        assert ctx.max_log_chars == 24
+        assert len(ctx.log) == 24
+        assert ctx.log == 'cdefghijklmnopqrstuvwxyz'
 
     @pytest.mark.asyncio
     async def test_create_task_does_not_inherit_request_context(self):
         """Long-lived tasks must receive identity through explicit arguments."""
-
-        _, _, AsyncTaskManager = get_taskmgr_classes()
         mock_app = create_mock_app()
         manager = AsyncTaskManager(mock_app)
         request_value = contextvars.ContextVar('request_value', default=None)
@@ -539,7 +562,6 @@ class TestAsyncTaskManager:
 
     @pytest.mark.asyncio
     async def test_create_task_waits_for_registered_transaction_commit(self):
-        _, _, AsyncTaskManager = get_taskmgr_classes()
         mock_app = create_mock_app()
         gate = asyncio.get_running_loop().create_future()
 
@@ -563,191 +585,175 @@ class TestAsyncTaskManager:
         assert observed == ['started']
 
     @pytest.mark.asyncio
-    async def test_get_stats_counts_correctly(self):
-        """Test get_stats returns correct counts."""
-        _, _, AsyncTaskManager = get_taskmgr_classes()
+    async def test_wait_all_drains_tasks_registered_while_waiting(self):
         mock_app = create_mock_app()
-
         manager = AsyncTaskManager(mock_app)
+        events: list[str] = []
+        child_gate = asyncio.Event()
+
+        async def child_coro():
+            await child_gate.wait()
+            events.append('child')
+
+        async def release_child():
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            child_gate.set()
+
+        async def parent_coro():
+            events.append('parent')
+            manager.create_task(child_coro())
+            asyncio.create_task(release_child())
+
+        manager.create_task(parent_coro())
+        await manager.wait_all()
+
+        assert events == ['parent', 'child'], 'wait_all returned before draining dynamically registered child tasks'
+        assert all(w.task.done() for w in manager.tasks)
+
+    @pytest.mark.asyncio
+    async def test_get_stats_counts_correctly(self):
+        mock_app = create_mock_app()
+        manager = AsyncTaskManager(mock_app)
+        gate = asyncio.Event()
 
         async def immediate_coro():
             return 'done'
 
-        async def delayed_coro():
-            await asyncio.sleep(0.1)
-            return 'done'
-
-        # Create tasks
         w1 = manager.create_task(immediate_coro())
-        w2 = manager.create_task(delayed_coro())
+        w2 = manager.create_task(wait_for_event(gate))
+        try:
+            await w1.task
+            stats = manager.get_stats()
 
-        # Wait for first to complete
-        await w1.task
-
-        stats = manager.get_stats()
-
-        assert stats['total'] == 2
-        assert stats['completed'] == 1
-        assert stats['running'] == 1
-
-        w2.cancel()
+            assert stats['total'] == 2
+            assert stats['completed'] == 1
+            assert stats['running'] == 1
+        finally:
+            await cancel_and_drain(w2)
 
     @pytest.mark.asyncio
     async def test_get_tasks_dict_filters_by_type(self):
-        """Test get_tasks_dict filters by type."""
-        _, _, AsyncTaskManager = get_taskmgr_classes()
         mock_app = create_mock_app()
-
         manager = AsyncTaskManager(mock_app)
+        gate = asyncio.Event()
 
-        async def dummy_coro():
-            await asyncio.sleep(0.01)
-
-        # Create system and user tasks
-        w1 = manager.create_task(dummy_coro(), task_type='system')
-        w2 = manager.create_task(dummy_coro(), task_type='user')
-        w3 = manager.create_task(dummy_coro(), task_type='user')
-
-        result = manager.get_tasks_dict(type='user')
-
-        assert len(result['tasks']) == 2
-        for t in result['tasks']:
-            assert t['task_type'] == 'user'
-
-        w1.cancel()
-        w2.cancel()
-        w3.cancel()
+        w1 = manager.create_task(wait_for_event(gate), task_type='system')
+        w2 = manager.create_task(wait_for_event(gate), task_type='user')
+        w3 = manager.create_task(wait_for_event(gate), task_type='user')
+        try:
+            result = manager.get_tasks_dict(type='user')
+            assert len(result['tasks']) == 2
+            for task_payload in result['tasks']:
+                assert task_payload['task_type'] == 'user'
+        finally:
+            await cancel_and_drain(w1, w2, w3)
 
     @pytest.mark.asyncio
     async def test_public_task_queries_keep_workspace_and_generation_isolation(self):
-        _, _, AsyncTaskManager = get_taskmgr_classes()
         mock_app = create_mock_app()
         manager = AsyncTaskManager(mock_app)
-
-        async def dummy_coro():
-            await asyncio.sleep(10)
+        gate = asyncio.Event()
 
         current = manager.create_user_task(
-            dummy_coro(),
+            wait_for_event(gate),
             instance_uuid='instance-a',
             workspace_uuid='workspace-a',
             placement_generation=2,
         )
         other_workspace = manager.create_user_task(
-            dummy_coro(),
+            wait_for_event(gate),
             instance_uuid='instance-a',
             workspace_uuid='workspace-b',
             placement_generation=2,
         )
         stale_generation = manager.create_user_task(
-            dummy_coro(),
+            wait_for_event(gate),
             instance_uuid='instance-a',
             workspace_uuid='workspace-a',
             placement_generation=1,
         )
 
-        result = manager.get_tasks_dict(
-            instance_uuid='instance-a',
-            workspace_uuid='workspace-a',
-            placement_generation=2,
-            public=True,
-        )
-
-        assert [task['id'] for task in result['tasks']] == [current.id]
-        assert 'id_index' not in result
-        assert (
-            manager.get_task_by_id(
-                other_workspace.id,
+        try:
+            result = manager.get_tasks_dict(
                 instance_uuid='instance-a',
                 workspace_uuid='workspace-a',
                 placement_generation=2,
+                public=True,
             )
-            is None
-        )
-        assert (
-            manager.get_task_by_id(
-                stale_generation.id,
-                instance_uuid='instance-a',
-                workspace_uuid='workspace-a',
-                placement_generation=2,
-            )
-            is None
-        )
 
-        current.cancel()
-        other_workspace.cancel()
-        stale_generation.cancel()
+            assert [task['id'] for task in result['tasks']] == [current.id]
+            assert 'id_index' not in result
+            assert (
+                manager.get_task_by_id(
+                    other_workspace.id,
+                    instance_uuid='instance-a',
+                    workspace_uuid='workspace-a',
+                    placement_generation=2,
+                )
+                is None
+            )
+            assert (
+                manager.get_task_by_id(
+                    stale_generation.id,
+                    instance_uuid='instance-a',
+                    workspace_uuid='workspace-a',
+                    placement_generation=2,
+                )
+                is None
+            )
+        finally:
+            await cancel_and_drain(current, other_workspace, stale_generation)
 
     @pytest.mark.asyncio
     async def test_cancel_by_scope(self):
-        """Test cancel_by_scope cancels matching tasks."""
-        _, _, AsyncTaskManager = get_taskmgr_classes()
-
         mock_app = create_mock_app()
         manager = AsyncTaskManager(mock_app)
+        gate = asyncio.Event()
 
-        async def long_coro():
-            await asyncio.sleep(10)
+        w1 = manager.create_task(wait_for_event(gate), scopes=[LifecycleControlScope.APPLICATION])
+        w2 = manager.create_task(wait_for_event(gate), scopes=[LifecycleControlScope.PROVIDER])
+        try:
+            manager.cancel_by_scope(LifecycleControlScope.APPLICATION)
+            await asyncio.gather(w1.task, return_exceptions=True)
 
-        # Create task with APPLICATION scope
-        w1 = manager.create_task(long_coro(), scopes=[MockLifecycleControlScope.APPLICATION])
-
-        # Create task with different scope
-        w2 = manager.create_task(long_coro(), scopes=[MockLifecycleControlScope.PIPELINE])
-
-        manager.cancel_by_scope(MockLifecycleControlScope.APPLICATION)
-
-        await asyncio.sleep(0.01)
-
-        assert w1.task.cancelled() or w1.task.done()
-        assert not w2.task.done()
-
-        w2.cancel()
+            assert w1.task.cancelled()
+            assert not w2.task.done()
+        finally:
+            await cancel_and_drain(w2)
 
     @pytest.mark.asyncio
     async def test_cancel_task_by_id(self):
-        """Test cancel_task cancels specific task by ID."""
-        _, _, AsyncTaskManager = get_taskmgr_classes()
         mock_app = create_mock_app()
-
         manager = AsyncTaskManager(mock_app)
+        gate = asyncio.Event()
 
-        async def long_coro():
-            await asyncio.sleep(10)
+        w1 = manager.create_task(wait_for_event(gate))
+        w2 = manager.create_task(wait_for_event(gate))
+        try:
+            manager.cancel_task(w1.id)
+            await asyncio.gather(w1.task, return_exceptions=True)
 
-        w1 = manager.create_task(long_coro())
-        w2 = manager.create_task(long_coro())
-
-        manager.cancel_task(w1.id)
-
-        await asyncio.sleep(0.01)
-
-        assert w1.task.done()
-        assert not w2.task.done()
-
-        w2.cancel()
+            assert w1.task.cancelled()
+            assert not w2.task.done()
+        finally:
+            await cancel_and_drain(w2)
 
     @pytest.mark.asyncio
     async def test_create_user_task_sets_user_type(self):
-        """Test create_user_task sets task_type to 'user'."""
-        _, _, AsyncTaskManager = get_taskmgr_classes()
         mock_app = create_mock_app()
-
         manager = AsyncTaskManager(mock_app)
+        gate = asyncio.Event()
 
-        async def dummy_coro():
-            await asyncio.sleep(0.01)
-
-        wrapper = manager.create_user_task(dummy_coro())
-
-        assert wrapper.task_type == 'user'
-
-        wrapper.cancel()
+        wrapper = manager.create_user_task(wait_for_event(gate))
+        try:
+            assert wrapper.task_type == 'user'
+        finally:
+            await cancel_and_drain(wrapper)
 
     @pytest.mark.asyncio
     async def test_create_user_task_enforces_workspace_active_limit_and_closes_rejected_coroutine(self):
         """A noisy Workspace cannot accumulate unbounded background work."""
-        _, _, AsyncTaskManager = get_taskmgr_classes()
         mock_app = create_mock_app()
         mock_app.instance_config.data['system']['task_retention'].update(
             {
@@ -756,24 +762,23 @@ class TestAsyncTaskManager:
             }
         )
         manager = AsyncTaskManager(mock_app)
+        gate = asyncio.Event()
 
-        async def long_coro():
-            await asyncio.sleep(10)
+        first = manager.create_user_task(wait_for_event(gate), workspace_uuid='workspace-a')
+        rejected = wait_for_event(gate)
+        other_workspace = None
+        try:
+            with pytest.raises(TaskCapacityError, match='Workspace has too many active user operations'):
+                manager.create_user_task(rejected, workspace_uuid='workspace-a')
 
-        first = manager.create_user_task(long_coro(), workspace_uuid='workspace-a')
-        rejected = long_coro()
-        with pytest.raises(RuntimeError, match='Workspace has too many active user operations'):
-            manager.create_user_task(rejected, workspace_uuid='workspace-a')
-
-        assert inspect.getcoroutinestate(rejected) == inspect.CORO_CLOSED
-        other_workspace = manager.create_user_task(long_coro(), workspace_uuid='workspace-b')
-        first.cancel()
-        other_workspace.cancel()
+            assert inspect.getcoroutinestate(rejected) == inspect.CORO_CLOSED
+            other_workspace = manager.create_user_task(wait_for_event(gate), workspace_uuid='workspace-b')
+        finally:
+            await cancel_and_drain(*(w for w in (first, other_workspace) if w is not None))
 
     @pytest.mark.asyncio
     async def test_create_user_task_enforces_instance_active_limit(self):
         """The shared process retains a hard cap even across Workspaces."""
-        _, _, AsyncTaskManager = get_taskmgr_classes()
         mock_app = create_mock_app()
         mock_app.instance_config.data['system']['task_retention'].update(
             {
@@ -782,37 +787,29 @@ class TestAsyncTaskManager:
             }
         )
         manager = AsyncTaskManager(mock_app)
+        gate = asyncio.Event()
 
-        async def long_coro():
-            await asyncio.sleep(10)
+        first = manager.create_user_task(wait_for_event(gate), workspace_uuid='workspace-a')
+        rejected = wait_for_event(gate)
+        try:
+            with pytest.raises(TaskCapacityError, match='instance has too many active user operations'):
+                manager.create_user_task(rejected, workspace_uuid='workspace-b')
 
-        first = manager.create_user_task(long_coro(), workspace_uuid='workspace-a')
-        rejected = long_coro()
-        with pytest.raises(RuntimeError, match='instance has too many active user operations'):
-            manager.create_user_task(rejected, workspace_uuid='workspace-b')
-
-        assert inspect.getcoroutinestate(rejected) == inspect.CORO_CLOSED
-        first.cancel()
+            assert inspect.getcoroutinestate(rejected) == inspect.CORO_CLOSED
+        finally:
+            await cancel_and_drain(first)
 
     @pytest.mark.asyncio
     async def test_get_task_by_id(self):
-        """Test get_task_by_id returns correct task."""
-        _, _, AsyncTaskManager = get_taskmgr_classes()
         mock_app = create_mock_app()
-
         manager = AsyncTaskManager(mock_app)
+        gate = asyncio.Event()
 
-        async def dummy_coro():
-            await asyncio.sleep(0.01)
-
-        w1 = manager.create_task(dummy_coro())
-        w2 = manager.create_task(dummy_coro())
-
-        found = manager.get_task_by_id(w1.id)
-        assert found is w1
-
-        not_found = manager.get_task_by_id(9999)
-        assert not_found is None
-
-        w1.cancel()
-        w2.cancel()
+        w1 = manager.create_task(wait_for_event(gate))
+        w2 = manager.create_task(wait_for_event(gate))
+        try:
+            found = manager.get_task_by_id(w1.id)
+            assert found is w1
+            assert manager.get_task_by_id(9999) is None
+        finally:
+            await cancel_and_drain(w1, w2)

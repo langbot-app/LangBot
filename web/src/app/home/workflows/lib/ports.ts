@@ -187,7 +187,8 @@ export function usedPaths(text: string): string[] {
 
 /** Template fields of a step, as config paths. */
 export function inputFields(step: WorkflowStep): string[] {
-  if (step.type === 'start') return [];
+  if (step.type === 'start' || step.type === 'agent_receipt') return [];
+  if (step.type === 'dispatch_agent') return ['text'];
   const used = stringFields(step.config)
     .filter(
       ([path, text]) =>

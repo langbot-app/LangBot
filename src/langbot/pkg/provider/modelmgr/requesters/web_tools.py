@@ -7,15 +7,14 @@ from .. import errors
 
 
 def validate(provider: str | None, args: dict, *, has_functions: bool) -> None:
-    # LiteLLM drops hosted search when these backends receive functions.
+    model = args['model']
+    provider = args.get('custom_llm_provider') or provider or model.partition('/')[0]
     if provider not in ('gemini', 'vertex_ai'):
         return
     tools = args.get('tools') or []
     explicit_functions = any(isinstance(tool, dict) and tool.get('type') == 'function' for tool in tools)
-    if not has_functions and not explicit_functions and args.get('tool_choice') in (None, 'auto'):
-        return
-    # Respect an explicit opt-in to mixed calls unless LangBot would overwrite the tool list.
-    if args.get('include_server_side_tool_invocations') is True and not (has_functions and tools):
+    automatic = args.get('tool_choice') in (None, 'auto')
+    if automatic and not has_functions and not explicit_functions:
         return
 
     if args.get('web_search_options') is None:
@@ -32,6 +31,17 @@ def validate(provider: str | None, args: dict, *, has_functions: bool) -> None:
             and (tool.get('type') in ('web_search', 'web_search_preview') or not keys.isdisjoint(tool))
             for tool in tools
         ):
+            return
+
+    # LangBot replaces an explicit tools list when it supplies functions.
+    # Otherwise let LiteLLM mix tools on routes that advertise support.
+    if automatic and not (has_functions and tools):
+        bare = model.rsplit('/', 1)[-1]
+        catalog = litellm.model_cost
+        supported = catalog.get(f'{provider}/{bare}', {}).get('supports_search_tools_with_functions')
+        if supported is None:
+            supported = catalog.get(bare, {}).get('supports_search_tools_with_functions')
+        if args.get('include_server_side_tool_invocations', supported) is True:
             return
 
     raise errors.RequesterError(

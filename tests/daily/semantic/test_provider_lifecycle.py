@@ -62,6 +62,7 @@ async def _catalog(models, *, path=None):
         )
         manager = ap.model_mgr = ModelManager(ap)
         manager.requester_dict['local'] = LocalRequester
+        manager.requester_dict['space-chat-completions'] = LocalRequester
         ap.provider_service = ModelProviderService(ap)
         ap.llm_model_service = LLMModelsService(ap)
         try:

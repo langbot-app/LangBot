@@ -3021,18 +3021,6 @@
             "format": "uuid",
             "description": "Associated provider UUID"
           },
-          "abilities": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Model capability tags",
-            "example": [
-              "chat",
-              "vision",
-              "tool-use"
-            ]
-          },
           "extra_args": {
             "type": "object",
             "description": "Additional parameters (such as temperature and max_tokens)"
@@ -3069,16 +3057,6 @@
             "format": "uuid",
             "description": "Associated provider UUID"
           },
-          "abilities": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "example": [
-              "chat",
-              "vision"
-            ]
-          },
           "extra_args": {
             "type": "object"
           },
@@ -3097,12 +3075,6 @@
           "provider_uuid": {
             "type": "string",
             "format": "uuid"
-          },
-          "abilities": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
           },
           "extra_args": {
             "type": "object"

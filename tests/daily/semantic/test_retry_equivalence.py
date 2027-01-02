@@ -10,7 +10,7 @@ from tests.daily.semantic import semantic_examples
 from tests.daily.semantic.storage import storage
 from tests.daily.semantic.retry_session import Chat
 from tests.factories.message import friend_message_event, text_chain
-from tests.unit_tests.agent.test_orchestrator_integration import TEST_CONTEXT
+from tests.unit_tests.agent.orchestrator_helpers import TEST_CONTEXT
 
 pytestmark = pytest.mark.daily_semantic
 

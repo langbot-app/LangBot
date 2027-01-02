@@ -48,6 +48,7 @@ jobs:
       python_versions: ${{ steps.plan.outputs.python_versions }}
       primary_python: ${{ fromJSON(steps.plan.outputs.python_versions)[0] }}
       unit_targets: ${{ steps.plan.outputs.unit_targets }}
+      collect_unit: ${{ steps.plan.outputs.collect_unit }}
       secondary_smoke: ${{ steps.plan.outputs.secondary_smoke }}
       integration_targets: ${{ steps.plan.outputs.integration_targets }}
       full_unit: ${{ steps.plan.outputs.full_unit }}
@@ -66,6 +67,8 @@ jobs:
         id: plan
         env:
           CHANGED_PATHS: ${{ steps.changes.outputs.changed_paths }}
+          PR_DRAFT: ${{ github.event.pull_request.draft || false }}
+          UNIT_DIFF_BASE: ${{ github.event.pull_request.base.sha }}
           CORE: ${{ steps.changes.outputs.core }}
           CORE_FULL: ${{ steps.changes.outputs.core_full }}
           SDK: ${{ steps.changes.outputs.sdk }}
@@ -179,6 +182,10 @@ jobs:
       - name: Verify Core shards and combine coverage
         if: *combine-core
         run: uv run --no-sync python -m tools.ci_core_shards combine .qa/core
+
+      - name: Collect all Core unit modules before focused execution
+        if: needs.plan.outputs.collect_unit == 'true'
+        run: uv run --no-sync pytest --collect-only -qqq tests/unit_tests
 
       - name: Run unit + smoke tests
         if: ${{ !fromJSON(needs.plan.outputs.selection)['unit-shards'] || matrix.python-version != needs.plan.outputs.primary_python }}
@@ -551,6 +558,13 @@ jobs:
           uv run --no-sync python -m tools.ci_startup "$LANE" tests/e2e -m "not local_agent and not p0_image" \
             --ignore=tests/e2e/test_external_runners_protocol_e2e.py \
             --ignore=tests/e2e/test_remote_runner_file_delivery.py \
+            --ignore=tests/e2e/test_runner_public_files.py \
+            --ignore=tests/e2e/test_lbctl_knowledge.py \
+            --ignore=tests/e2e/test_lbctl_runtime.py \
+            --ignore=tests/e2e/test_runtime_file_delivery.py \
+            --ignore=tests/e2e/test_agent_file_journey.py \
+            --ignore=tests/e2e/test_workflow_agent_recovery.py \
+            --ignore=tests/e2e/test_runtime_turn_projection.py \
             --ignore=tests/e2e/test_artifact_mixed_acceptance.py \
             --ignore=tests/e2e/test_artifact_lifecycle_soak.py \
             --ignore=tests/e2e/test_scheduled_tasks_e2e.py \

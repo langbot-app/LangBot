@@ -15,16 +15,20 @@ With the default URL for **Moonshot** (China or international), **Bailian**, **M
 Models will be used by Chats to process messages. The first model you configure will be set as the model for the default Chat.
 You can add multiple models, and then select which model to use in the Chat.
 Enter these four parameters: `Model Name`, `Model Provider`, `Request URL`, and `API Key`, then submit.
-For model capabilities, enable the ones the underlying model actually supports:
-- **Vision**: enable to recognize images
-- **Tool Use** (function calling / tool use): enable so the LLM can call tools during a conversation
-**Tool Use must be enabled on the model whenever you want to use tools from MCP servers, sandbox built-ins (`exec`/`read`/`write`/`edit`/`glob`/`grep`), or Skills.** Without it, even if the Chat binds those extensions, the Agent won't call any tools.
-The underlying model has to actually support function calling for this checkbox to take effect — check the model provider's docs if unsure.
+The Runner protocol, run permissions and tool selection determine which tools the model receives. For MCP, Skills or sandbox tools, check the grants and use a model that accepts tool calls. You can still set the context length and a supported reasoning level. For unknown aliases, use the provider default. Unsupported explicit levels produce an error.
+LocalAgent receives attachment references first and reads only selected images or files. It can request a referenced knowledge base figure through the authorized `knowledge` tool. Reattach an earlier image if its reference has expired.
+
+#### Upgrading from manual model capability settings
+- **Reasoning levels**. Upgrading preserves saved levels. If you manually enabled reasoning for a custom alias and provider metadata cannot confirm a level such as `high`, the first call after upgrading can fail. Check the model and any overrides in pipelines, agents and workflow nodes before upgrading. Set unsupported levels to `provider_default` or use a recognized model name that supports the level. The same steps resolve the error after upgrading.
+- **Tool calls**. Some OpenAI-compatible services and older Ollama models reject requests containing `tools`. Review tool and knowledge base grants for the run. Remove unused grants or choose a model that accepts tool calls.
+- **Native PDFs**. Manual settings no longer apply. If LiteLLM cannot confirm support, including for an unknown custom alias, LangBot rejects native input before sending the PDF. Only LocalAgent can retry automatically with text, once per run. For direct model calls from plugins and pipelines, extract text first if support is unclear. Extraction loses images and layout.
+- **Earlier images**. For host-managed models, images in earlier messages are removed from history sent to the model. Reattach images you need for follow-up questions.
+Check tool permissions, stop old processes and back up the database before upgrading Core, WebUI and LocalAgent together. Startup removes `llm_models.abilities`. Downgrading restores empty lists. Restore the backup to recover previous values.
 
 #### Web search and URL reading
 The model scan lists web search and URL reading separately when LiteLLM reports support. Adding a model leaves both off. To enable either feature on **Google Gemini** (for example, Gemini 2.5 Pro), edit the model and add the corresponding entry under **Extra Parameters**.
 - For web search, set `web_search_options` to an **Object** with value `{}`. LiteLLM maps this shared option to Google Search.
-- To read links in the prompt, set `tools` to an **Array** with value `[{"url_context": {}}]`. This example uses Gemini's tool format. LiteLLM has no shared URL-reading option yet.
+- To read links in the prompt, set `tools` to **JSON** with value `[{"url_context": {}}]`. This example uses Gemini's tool format. LiteLLM has no shared URL-reading option yet.
 You can use both entries together. To try URL reading alone, ask Gemini to summarize a public page that Google may retrieve. Remove the corresponding entry to turn a feature off.
 Use a chat without function tools. On Gemini, conflicting functions or a forced tool choice cause an error before the request is sent. Remove the conflicting options or choose another chat.
 Enable Google Search only in integrations that can display the required search suggestions and comply with Google's requirements (https://aistudio.google.com/docs/terms#grounding-with-google-search). LangBot's plain-text adapters do not render those suggestions.

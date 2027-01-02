@@ -128,7 +128,7 @@ class TaskWrapper:
         name: str = '',
         label: str = '',
         context: TaskContext = None,
-        scopes: list[core_entities.LifecycleControlScope] = [core_entities.LifecycleControlScope.APPLICATION],
+        scopes: list[core_entities.LifecycleControlScope] | None = None,
         instance_uuid: str | None = None,
         workspace_uuid: str | None = None,
         placement_generation: int | None = None,
@@ -149,7 +149,7 @@ class TaskWrapper:
         self.name = name
         self.label = label if label != '' else name
         self.task.set_name(name)
-        self.scopes = scopes
+        self.scopes = [core_entities.LifecycleControlScope.APPLICATION] if scopes is None else list(scopes)
         self._shutdown_cancel_depth = 0
         self.instance_uuid = instance_uuid
         self.workspace_uuid = workspace_uuid
@@ -336,7 +336,7 @@ class AsyncTaskManager:
         name: str = '',
         label: str = '',
         context: TaskContext = None,
-        scopes: list[core_entities.LifecycleControlScope] = [core_entities.LifecycleControlScope.APPLICATION],
+        scopes: list[core_entities.LifecycleControlScope] | None = None,
         instance_uuid: str | None = None,
         workspace_uuid: str | None = None,
         placement_generation: int | None = None,
@@ -373,7 +373,7 @@ class AsyncTaskManager:
         name: str = '',
         label: str = '',
         context: TaskContext = None,
-        scopes: list[core_entities.LifecycleControlScope] = [core_entities.LifecycleControlScope.APPLICATION],
+        scopes: list[core_entities.LifecycleControlScope] | None = None,
         instance_uuid: str | None = None,
         workspace_uuid: str | None = None,
         placement_generation: int | None = None,

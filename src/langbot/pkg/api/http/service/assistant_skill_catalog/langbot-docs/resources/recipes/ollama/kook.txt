@@ -36,7 +36,7 @@ Open the bot, select the Chat you created, save and make sure the bot is enabled
 Send a message that matches the trigger rules in a channel the bot can read.
 
 ## Troubleshooting
-- Small local models may not support tool calling well; leave **Tool Use** off for models that do not support it.
+- For local models without function calling, disable tools in the Agent settings.
 - No reply in a channel: check the bot's channel permissions and the group trigger rules in the bot's message policy.
 - Check **Monitoring** in the WebUI: every message, Chat run and error is recorded there.
 

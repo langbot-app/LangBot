@@ -27,7 +27,7 @@ RUN_SECONDS = 600
 # Every step a run takes, counting each pass through a loop.
 MAX_STEPS = 1000
 # Waiting for a person or a delay does not use up the time of the run.
-WAITING = ('ask', 'delay')
+WAITING = ('ask', 'delay', 'agent_receipt')
 
 
 def failed_outputs(kind, config):
@@ -90,6 +90,9 @@ async def execute_flow(
     }
     # Loops being walked, innermost last: their step id, items, position, collected results and current step ids.
     loops = []
+    checkpoint = getattr(runtime, 'checkpoint', None)
+    if checkpoint and checkpoint.resuming:
+        current = checkpoint.restore(results, memory, steps, loops)
     try:
         async with asyncio.timeout(RUN_SECONDS) as budget:
             while current is not None:
@@ -97,6 +100,8 @@ async def execute_flow(
                     return steps, f'Workflow ran more than {MAX_STEPS} steps'
                 node = nodes[current]
                 kind = node['type']
+                if checkpoint:
+                    await checkpoint.before(current, kind, steps, loops, results, memory)
                 started = datetime.now(timezone.utc)
                 # Live workflows may cross midnight or a clock change while waiting.
                 # Keep the fixed time supplied by previews when no zone is passed.
@@ -122,6 +127,11 @@ async def execute_flow(
                     if kind == 'start':
                         # Trigger settings are not run input and may hold a webhook secret.
                         inputs = {}
+                    elif kind == 'dispatch_agent':
+                        inputs = dict(config)
+                        inputs['text'] = render(config.get('text', ''), results, memory, now)
+                    elif kind == 'agent_receipt':
+                        inputs = dict(config)
                     elif kind == 'convert':
                         inputs = render(
                             {key: value for key, value in config.items() if key != 'template'}, results, memory, now

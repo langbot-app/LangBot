@@ -84,7 +84,10 @@ class CallState:
         self.start = time.perf_counter()
         self.attempt_start = self.start
         self.metrics = {'attempts': 0, 'retry_wait_ms': 0}
+        # Any frame starts the idle timer and ends transport retries. Only model
+        # output (including hidden reasoning and tool calls) rules out fallback.
         self.raw_started = False
+        self.output_started = False
         self.error = None
         self.usage = None
         self.prepared = {}

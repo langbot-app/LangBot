@@ -6,6 +6,7 @@ from .base import Base
 
 class Workflow(Base):
     __tablename__ = 'workflows'
+    delegation_approval = sa.Column(sa.JSON(none_as_null=True))
     config_revision = sa.Column(sa.String(32), nullable=False, server_default='0')
 
     uuid = sa.Column(sa.String(255), primary_key=True)
@@ -24,6 +25,10 @@ class Workflow(Base):
 
 class WorkflowExecution(Base):
     __tablename__ = 'workflow_executions'
+    __table_args__ = (sa.Index('ix_workflow_resume', 'workspace_uuid', 'status', 'lease_until'),)
+    continuation = sa.Column(sa.JSON(none_as_null=True))
+    lease_token = sa.Column(sa.String(32))
+    lease_until = sa.Column(sa.DateTime)
 
     uuid = sa.Column(sa.String(255), primary_key=True)
     workspace_uuid = sa.Column(

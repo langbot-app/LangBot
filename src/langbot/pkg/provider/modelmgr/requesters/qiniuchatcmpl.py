@@ -32,7 +32,6 @@ class QiniuChatCompletions(litellmchat.LiteLLMRequester):
                     'id': mid,
                     'name': mid,
                     'type': 'llm',
-                    'abilities': [],
                 }
             ],
             'debug': {

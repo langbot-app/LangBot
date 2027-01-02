@@ -14,7 +14,7 @@ from langbot.pkg.entity.persistence.content import ContentObject
 from langbot.pkg.entity.persistence.workspace import Workspace, WorkspaceExecutionState
 from langbot.pkg.persistence.tenant_uow import TenantUnitOfWork
 from langbot.pkg.rag.knowledge.document_images import create_image
-from tests.integration.storage.test_artifacts import (
+from tests.integration.storage.artifact_helpers import (
     _content_ref,
     _expire,
     _select_backend,

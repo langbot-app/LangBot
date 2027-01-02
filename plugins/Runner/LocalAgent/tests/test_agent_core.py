@@ -2033,3 +2033,139 @@ async def test_other_model_errors_keep_unanswered_history():
     assert len(adapter.calls) == 1
     assert events[-1].type == AgentLoopEventType.RUN_FAILED
     assert events[-1].code == "runner.llm_error"
+
+
+@pytest.mark.parametrize("stage", ["invoke", "stream", "committed", "hidden", "empty", "twice"])
+async def test_native_pdf_retries_only_once_before_commit(stage):
+    reader = "langbot_read_input_attachment"
+    payload = "data:application/pdf;base64,JVBERg=="
+    refusal = AgentAPIException(AgentAPIError(code="unsupported_pdf_input", message="unsupported"))
+    if stage == "hidden":
+        refusal.error.details["stream_started"] = True
+    requests = []
+
+    async def read(*, ref, mode):
+        assert ref == "att-1"
+        if mode == "native":
+            return [{"type": "file_base64", "file_base64": payload}]
+        assert mode == "text"
+        return [
+            {
+                "type": "text",
+                "text": json.dumps(
+                    {
+                        "artifact": {"ref": ref},
+                        "mode": mode,
+                        "text": "[Page 1]\n" if stage == "empty" else "pdf-marker",
+                        "notice": "No layout or images",
+                    }
+                ),
+            }
+        ]
+
+    def respond(messages, llm_model_uuid, **kwargs):
+        assert llm_model_uuid == "primary"
+        requests.append(messages)
+        if len(requests) == 1:
+            return Message(
+                role="assistant",
+                content="",
+                tool_calls=[
+                    ToolCall(
+                        id="read-1",
+                        type="function",
+                        function=FunctionCall(name=reader, arguments=json.dumps({"ref": "att-1", "mode": "native"})),
+                    )
+                ],
+            )
+        if len(requests) == 2:
+            assert payload in str(messages)
+            raise refusal
+        assert payload not in str(messages) and "pdf-marker" in str(messages)
+        if stage == "twice":
+            raise refusal
+        return Message(role="assistant", content="Done")
+
+    async def stream(**kwargs):
+        if stage == "committed" and len(requests) == 1:
+            # A tool call commits the stream even though there is no visible text.
+            yield MessageChunk(
+                role="assistant",
+                content="",
+                is_final=False,
+                tool_calls=[
+                    ToolCall(id="partial", type="function", function=FunctionCall(name=reader, arguments="{}"))
+                ],
+            )
+        result = respond(**kwargs)
+        yield MessageChunk(role="assistant", content=result.content, tool_calls=result.tool_calls, is_final=True)
+
+    api = SimpleNamespace(invoke_llm_with_usage=AsyncMock(side_effect=respond), invoke_llm_stream_events=stream)
+    executor = LangBotToolExecutor(api, {reader})
+    executor.local_tools[reader] = AsyncMock(side_effect=read)
+    loop = AgentLoop(
+        model_adapter=LangBotModelAdapter(api),
+        tool_executor=executor,
+        model_ids=["primary", "backup"],
+        messages=[Message(role="user", content="Inspect PDF")],
+        tools=[],
+        streaming=stage in ("stream", "committed", "hidden"),
+        max_tool_iterations=2,
+    )
+    events = [event async for event in loop.run()]
+    assert len(requests) == (2 if stage in ("committed", "hidden", "empty") else 3)
+    assert executor.local_tools[reader].await_count == (1 if stage in ("committed", "hidden") else 2)
+    assert (events[-1].type == AgentLoopEventType.AGENT_END) == (stage in ("invoke", "stream"))
+    assert all(payload not in str(event.message) for event in events)
+
+
+@pytest.mark.parametrize("suffix", [False, True])
+async def test_pdf_refusal_is_not_replaced_with_token_estimation(suffix):
+    from pkg.context_pipeline import HostContextTokenCounter
+
+    refusal = AgentAPIException(AgentAPIError(code="unsupported_pdf_input", message="unsupported"))
+    api = SimpleNamespace(
+        count_tokens=AsyncMock(side_effect=refusal), count_tokens_with_suffix=AsyncMock(side_effect=refusal)
+    )
+    counter = HostContextTokenCounter(api, "primary")
+    messages = [Message(role="user", content="a"), Message(role="user", content="b")]
+    with pytest.raises(ModelCallError) as error:
+        if suffix:
+            await counter.count_suffix(messages, 1, 1000)
+        else:
+            await counter.count(messages)
+    assert error.value.code == "unsupported_pdf_input"
+    assert not counter.using_estimate
+
+
+@pytest.mark.parametrize("stage", ["invoke", "stream", "hidden", "visible"])
+async def test_tool_refusal_only_tries_uncommitted_candidates_and_preserves_final_error(stage):
+    attempted = []
+
+    def refuse(llm_model_uuid, **kwargs):
+        attempted.append(llm_model_uuid)
+        error = AgentAPIError(code="unsupported_tools", message="Tools rejected")
+        if stage == "hidden":
+            error.details["stream_started"] = True
+        raise AgentAPIException(error)
+
+    async def stream(**kwargs):
+        if stage == "visible":
+            yield MessageChunk(role="assistant", content="partial", is_final=False)
+        refuse(**kwargs)
+
+    api = SimpleNamespace(invoke_llm_with_usage=AsyncMock(side_effect=refuse), invoke_llm_stream_events=stream)
+    loop = AgentLoop(
+        model_adapter=LangBotModelAdapter(api),
+        tool_executor=LangBotToolExecutor(api, set()),
+        model_ids=["primary", "backup"],
+        messages=[Message(role="user", content="Look up a record")],
+        tools=[],
+        streaming=stage != "invoke",
+        max_tool_iterations=2,
+    )
+    events = await _collect_events(loop)
+    assert attempted == (["primary", "backup"] if stage in ("invoke", "stream") else ["primary"])
+    assert events[-1].type == AgentLoopEventType.RUN_FAILED
+    assert events[-1].code == "runner.unsupported_tools"
+    assert events[-1].retryable is False

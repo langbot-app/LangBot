@@ -393,7 +393,7 @@ async def test_fallback_budgets_first_attempt_with_its_window_and_tool_support(s
         },
         runtime_metadata={
             "model_context_window_tokens": 8192,
-            "model_contexts": {"small": {"context_window_tokens": 220, "supports_tools": False}},
+            "model_contexts": {"small": {"context_window_tokens": 220}},
         },
         history_available=True,
         resources=AgentResources(models=models, tools=tools),
@@ -438,4 +438,5 @@ async def test_fallback_budgets_first_attempt_with_its_window_and_tool_support(s
     assert [tool.name for tool in counts[0]["funcs"]] == ["echo"]
     small = [c for c in counts if c["llm_model_uuid"] == "small"]
     assert any(c["messages"] == attempts[1][1] for c in small)
-    assert all(c["reasoning_level"] == "low" and not c["funcs"] for c in small)
+    assert all(c["reasoning_level"] == "low" for c in small)
+    assert any(c["messages"] == attempts[1][1] and c["funcs"] == counts[0]["funcs"] for c in small)

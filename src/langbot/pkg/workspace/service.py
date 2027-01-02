@@ -10,6 +10,7 @@ from typing import TypeVar
 import sqlalchemy
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ..entity.persistence.plugin import PluginSetting
 from ..entity.persistence.workspace import (
     MembershipRole,
     MembershipSource,
@@ -36,7 +37,7 @@ from .entities import WorkspaceExecutionBinding
 from .identity import workspace_uuid_from_instance_id
 from .policy import CloudWorkspacePolicy, SingleWorkspacePolicy
 from .repository import WorkspaceRepository
-from .startup import StartupData
+from .startup import StartupData, StartupPlugins
 
 
 T = TypeVar('T')
@@ -60,6 +61,7 @@ class WorkspaceService:
         self._instance_uuid = instance_uuid
         self._inbound_recorded: dict[str, datetime.datetime] = {}
         self.startup_data: StartupData | None = None
+        self._startup_plugins: StartupPlugins | None = None
 
     @property
     def instance_uuid(self) -> str:
@@ -193,6 +195,12 @@ class WorkspaceService:
         directory refresh and request traffic in the Cloud connection pool.
         """
         workspaces = await self.list_active_execution_workspace_uuids()
+        results = await self._read_workspaces(workspaces, read)
+        return [results[workspace] for workspace in workspaces if workspace in results]
+
+    async def _read_workspaces(
+        self, workspaces: list[str], read: Callable[[WorkspaceExecutionBinding], Awaitable[T]]
+    ) -> dict[str, T]:
         pending = iter(workspaces)
         results: dict[str, T] = {}
 
@@ -216,16 +224,62 @@ class WorkspaceService:
         except ExceptionGroup as exc:
             raise exc.exceptions[0] from exc
         self.require_active_projection()
-        return [results[workspace] for workspace in workspaces if workspace in results]
+        return results
 
     async def prime_startup_execution_bindings(self, *, metadata_keys: tuple[str, ...]) -> StartupData:
         """Publish the boot snapshot only after every tenant transaction completes."""
         if self.startup_data is None:
-            self.startup_data = await StartupData.load(self.ap, metadata_keys)
+            enabled = self.ap.instance_config.data.get('plugin', {}).get('enable', True)
+            plugins = StartupPlugins(self.ap) if enabled else None
+            try:
+                self.startup_data = await StartupData.load(self.ap, metadata_keys, plugins)
+            except BaseException:
+                if plugins is not None:
+                    plugins.stop_watching()
+                raise
+            self._startup_plugins = plugins
         return self.startup_data
 
     def release_startup_execution_bindings(self) -> None:
         self.startup_data = None
+
+    def discard_startup_plugins(self) -> None:
+        if self._startup_plugins is not None:
+            self._startup_plugins.stop_watching()
+            self._startup_plugins = None
+
+    async def read_plugin_workspaces(
+        self, read: Callable[[WorkspaceExecutionBinding, list[PluginSetting] | None], Awaitable[T]]
+    ) -> list[T]:
+        """Reuse the startup read once, rechecking placement under the existing discovery policy."""
+
+        async def live(binding: WorkspaceExecutionBinding) -> T:
+            return await read(binding, None)
+
+        plugins = self._startup_plugins
+        if plugins is None:
+            return await self.read_active_workspaces(live)
+
+        self._startup_plugins = None
+        try:
+            self.require_active_projection()
+            statement = self._active_workspaces_query().add_columns(WorkspaceExecutionState.active_generation)
+            async with self.ap.persistence_mgr.instance_discovery_uow(self.instance_uuid) as uow:
+                placements = (await uow.session.execute(statement)).all()
+            self.require_active_projection()
+        finally:
+            plugins.stop_watching()
+
+        missing = []
+        results = {}
+        for workspace, generation in placements:
+            binding = plugins.bindings.get(workspace)
+            if binding is None or binding.placement_generation != generation:
+                missing.append(workspace)
+            else:
+                results[workspace] = await read(binding, plugins.settings.get(workspace, []))
+        results.update(await self._read_workspaces(missing, live))
+        return [results[workspace] for workspace, _ in placements if workspace in results]
 
     async def list_active_execution_workspace_uuids(self) -> list[str]:
         """Return active Workspace identifiers without validating each tenant.
@@ -238,9 +292,8 @@ class WorkspaceService:
         self.require_active_projection()
         return await self._discover_active_workspace_uuids()
 
-    async def _discover_active_workspace_uuids(self) -> list[str]:
-        instance_discovery_uow = getattr(self.ap.persistence_mgr, 'instance_discovery_uow', None)
-        statement = (
+    def _active_workspaces_query(self):
+        return (
             sqlalchemy.select(WorkspaceExecutionState.workspace_uuid)
             .where(
                 WorkspaceExecutionState.instance_uuid == self.instance_uuid,
@@ -249,6 +302,10 @@ class WorkspaceService:
             )
             .order_by(WorkspaceExecutionState.workspace_uuid)
         )
+
+    async def _discover_active_workspace_uuids(self) -> list[str]:
+        instance_discovery_uow = getattr(self.ap.persistence_mgr, 'instance_discovery_uow', None)
+        statement = self._active_workspaces_query()
         if callable(instance_discovery_uow):
             async with instance_discovery_uow(self.instance_uuid) as uow:
                 result = await uow.session.execute(statement)

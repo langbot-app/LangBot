@@ -2,6 +2,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from langbot_plugin.api.entities.builtin.runner.box import BoxFile
+from langbot_plugin.api.entities.builtin.runner.files import RunFile
 from langbot_plugin.api.entities.builtin.runner.errors import AgentAPIException
 from langbot_plugin.api.proxies.runner import RunnerAPIProxy
 from langbot_plugin.api.proxies.runner.common import PermissionDeniedError
@@ -32,6 +33,8 @@ async def test_common_box_api_keeps_invocation_authorization():
 @pytest.mark.asyncio
 async def test_context_box_operations_carry_run_and_explicit_file_refs():
     ctx = create_mock_context()
+    ctx.context.available_apis.run_outputs = True
+    ctx.context.available_apis.output_reply = True
     handler = MagicMock()
     handler.call_action = AsyncMock(
         side_effect=[
@@ -89,9 +92,14 @@ async def test_context_explicit_export_preserves_paths_warning_and_cancellation(
 
 
 @pytest.mark.asyncio
-async def test_run_file_content_and_commit_keep_handles_and_invocation_scope():
+@pytest.mark.parametrize("box", [False, True])
+async def test_run_file_content_and_commit_keep_handles_and_invocation_scope(
+    box,
+):
     ctx = create_mock_context()
-    ctx.context.available_apis.box = True
+    ctx.context.available_apis.box = box
+    ctx.context.available_apis.run_outputs = True
+    ctx.context.available_apis.output_commit = True
     contents = [
         {"type": "text", "text": "metadata"},
         {"type": "image_base64", "image_base64": "data:image/png;base64,aGk="},
@@ -136,7 +144,7 @@ async def test_run_file_content_and_commit_keep_handles_and_invocation_scope():
         "page_end": 3,
     }
     files = await ctx.commit_run_files([file_id])
-    assert files == [BoxFile.model_validate(metadata)]
+    assert files == [RunFile.model_validate(metadata)]
     assert files[0].id == file_id
     assert handler.call_action.await_args.args[:2] == (
         Action.COMMIT_RUN_FILES,
@@ -151,7 +159,9 @@ async def test_run_file_content_and_commit_keep_handles_and_invocation_scope():
 @pytest.mark.parametrize(
     "method,args", [("read_run_file", ("file-1",)), ("commit_run_files", (["file-1"],))]
 )
-async def test_run_file_operations_require_box_grant_and_valid_response(method, args):
+async def test_run_file_operations_require_a_file_grant_and_valid_response(
+    method, args
+):
     ctx = create_mock_context()
     handler = MagicMock()
     handler.call_action = AsyncMock(return_value={})
@@ -160,12 +170,39 @@ async def test_run_file_operations_require_box_grant_and_valid_response(method, 
         await getattr(proxy, method)(*args)
     handler.call_action.assert_not_called()
     ctx.context.available_apis.box = True
+    with pytest.raises(PermissionDeniedError):
+        await getattr(proxy, method)(*args)
+    handler.call_action.assert_not_called()
+    if method == "read_run_file":
+        ctx.context.available_apis.output_read = True
+    else:
+        ctx.context.available_apis.run_outputs = True
+        ctx.context.available_apis.output_commit = True
     with pytest.raises(AgentAPIException) as error:
         await getattr(proxy, method)(*args)
     assert error.value.error.code == "host.malformed_response"
 
 
+@pytest.mark.parametrize(
+    "method,capability",
+    [("reply_files", "output_reply"), ("commit_run_files", "output_commit")],
+)
+async def test_reply_and_publication_require_both_grants(method, capability):
+    ctx = create_mock_context()
+    handler = MagicMock()
+    proxy = RunnerAPIProxy(ctx=ctx, plugin_runtime_handler=handler)
+    caps = ctx.context.available_apis
+    caps.box = caps.output_read = True
+    for enabled in (True, False):
+        caps.run_outputs = enabled
+        setattr(caps, capability, not enabled)
+        with pytest.raises(PermissionDeniedError):
+            await getattr(proxy, method)(["file-1"])
+    handler.call_action.assert_not_called()
+
+
 def test_legacy_box_file_shape_defaults_new_metadata():
+    assert BoxFile is RunFile
     file = BoxFile(id="file-1", name="answer.txt", type="File", size=2)
     assert file.id == "file-1"
     assert file.artifact_id is None
@@ -195,6 +232,7 @@ async def test_register_output_uses_run_authorization_independently_of_box():
     file = await ctx.register_run_output(
         "orders.csv", b"ok", mime_type="text/csv", upload_id="summary"
     )
+    assert type(file) is RunFile
     assert file.id == "file-1"
     call = handler.call_action.await_args
     assert call.args[:2] == (

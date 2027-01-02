@@ -13,7 +13,7 @@ from langbot.pkg.message_policy.manager import MessagePolicyManager
 from langbot.pkg.pipeline.controller import Controller
 from langbot.pkg.pipeline.pool import QueryPool, QueryPoolCapacityError
 from tests.unit_tests.agent import test_steering_persistence as steering
-from tests.unit_tests.agent.test_orchestrator_integration import TEST_CONTEXT, make_query
+from tests.unit_tests.agent.orchestrator_helpers import TEST_CONTEXT, make_query
 
 
 ingress = steering.ingress

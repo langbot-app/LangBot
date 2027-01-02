@@ -37,10 +37,19 @@ class ContextAPICapabilities(pydantic.BaseModel):
     """Available context APIs for the runner."""
 
     box: bool = False
-    """Whether invocation Box binding and file APIs are available."""
+    """Whether sandbox binding and transfers between the run and Box are available."""
 
     run_outputs: bool = False
     """Whether the live run can register selected output bytes without a Box."""
+
+    output_read: bool = False
+    """Whether registered handles are readable even in a read-only run."""
+
+    output_reply: bool | None = None
+    """Whether the Host grants file replies to this conversation."""
+
+    output_commit: bool = False
+    """Can explicitly publish selected file IDs to the Host-selected recipient."""
 
     input_attachments: bool = False
     """Whether input attachment bytes can be read by ref with read_input_attachment."""
