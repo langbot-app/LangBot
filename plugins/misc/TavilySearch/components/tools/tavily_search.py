@@ -66,7 +66,7 @@ class TavilySearchTool(Tool):
             output_lines.append(f"**Answer:** {search_results['answer']}\n")
 
         # Add search results
-        if "results" in search_results:
+        if search_results.get("results"):
             for idx, result in enumerate(search_results["results"], 1):
                 title = result.get("title", "No Title")
                 url = result.get("url", "")
@@ -89,18 +89,15 @@ class TavilySearchTool(Tool):
 
         # Add images if requested
         if params.get("include_images") and search_results.get("images"):
-            output_lines.append("**Images:**\n")
+            image_lines = []
             for image in search_results["images"]:
-                if isinstance(image, dict):
-                    image_url = image.get("url")
-                    description = image.get("description", "Tavily search result image")
-                else:
-                    image_url = image
-                    description = "Tavily search result image"
-
-                if image_url:
-                    output_lines.append(f"- {image_url}\n")
-            output_lines.append("\n")
+                image_url = image.get("url") if isinstance(image, dict) else image
+                if isinstance(image_url, str) and image_url.strip():
+                    image_lines.append(f"- {image_url}\n")
+            if image_lines:
+                output_lines.append("**Images:**\n")
+                output_lines.extend(image_lines)
+                output_lines.append("\n")
 
         return "\n".join(output_lines)
 
@@ -139,14 +136,9 @@ class TavilySearchTool(Tool):
                 client.search, **processed_params
             )
 
-            # Check if results exist
-            if not search_results.get("results"):
-                return f"No results found for '{query}' in Tavily."
-
-            # Format and return results
+            # Requested answers and images can be useful even without web hits.
             formatted_text = self._format_results(search_results, params)
-
-            return formatted_text
+            return formatted_text or f"No results found for '{query}' in Tavily."
 
         except Exception as e:
             return f"Error occurred while searching: {str(e)}"

@@ -88,6 +88,22 @@ class TavilySharedRuntimeTests(unittest.IsolatedAsyncioTestCase):
             binding=binding(owner),
         )
 
+    async def test_optional_output_survives_empty_web_results(self) -> None:
+        payload = {"results": [], "answer": "Paris", "images": [{"url": "https://example.org/image"}]}
+        with mock.patch.object(tavily_module, "TavilyClient") as client, self._drive("a", "key"):
+            client.return_value.search.return_value = payload
+            answer = await self.tool.call({"query": "city", "include_answer": True}, None, 1)
+            images = await self.tool.call({"query": "city", "include_images": True}, None, 2)
+            empty = await self.tool.call({"query": "city"}, None, 3)
+            payload["images"] = [{"url": ""}]
+            invalid = await self.tool.call({"query": "city", "include_images": True}, None, 4)
+        self.assertIn("Paris", answer)
+        self.assertNotIn("https://", answer)
+        self.assertIn("https://example.org/image", images)
+        self.assertNotIn("Paris", images)
+        self.assertIn("No results found", empty)
+        self.assertEqual(invalid, empty)
+
     async def test_request_uses_current_invocation_credentials(self) -> None:
         with mock.patch.object(tavily_module, "TavilyClient", _FakeTavilyClient):
             with self._drive("a", "key-owner-a"):
