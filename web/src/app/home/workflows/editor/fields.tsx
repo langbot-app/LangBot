@@ -123,7 +123,7 @@ export function ModelSelect({
     providers.set(name, [...(providers.get(name) ?? []), model]);
   }
   return (
-    <Select value={value || undefined} onValueChange={picked(onChange)}>
+    <Select value={value ?? ''} onValueChange={picked(onChange)}>
       <SelectTrigger
         className={cn(
           'w-full min-w-0 *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:flex-1',
